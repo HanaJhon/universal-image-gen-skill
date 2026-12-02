@@ -1,11 +1,11 @@
 ---
 name: universal-image-gen
-description: "Generate and edit images through OpenAI-compatible gateways or Gemini native API, with untouched original PNG output shown as an in-conversation preview. Use whenever the user asks to 生图/画图/出图/生成图片/文生图/图生图/局部重绘, mentions image generation models (gpt-image, nano-banana, gemini-image, DALL-E, flux), wants to switch image API endpoints or default models, or needs to configure image-generation API keys. Default protocol is the OpenAI-compatible gateway; switch to Gemini native only when the user explicitly asks for it."
+description: "Generate and edit images through OpenAI-compatible gateways or Gemini native API, with untouched original PNG output shown as an in-conversation preview and official size/aspect-ratio presets auto-matched to the selected GPT or Nano Banana model. Use whenever the user asks to 生图/画图/出图/生成图片/文生图/图生图/局部重绘, mentions image generation models (gpt-image, nano-banana, gemini-image, DALL-E, flux), asks for 4K/分辨率/尺寸/比例, wants to switch image API endpoints or default models, or needs to configure image-generation API keys. Default protocol is the OpenAI-compatible gateway; switch to Gemini native only when the user explicitly asks for it."
 license: MIT
 compatibility: "Python 3.10+. No third-party packages required. Needs network access to the configured image API."
 metadata:
   author: Lochou
-  version: "1.1.0"
+  version: "1.2.0"
   protocol_default: openai
 ---
 
@@ -32,6 +32,7 @@ Keys are stored with Windows DPAPI or the OS keyring when available; the agent o
 | No profile configured | Go to **2. Configuration guidance** |
 | User says "用 Gemini 原生协议 / gemini native" | Use `--protocol gemini` (or a Gemini profile) |
 | Any other image request | Use the OpenAI-compatible gateway — this is the default |
+| User asks for a size, ratio, or resolution | Follow **3. Generate → Automatic size and aspect ratio** |
 | User wants to edit an existing image | Follow **5. Editing an image** |
 | User wants to switch endpoint or default model | Follow **6. Profiles** |
 
@@ -79,14 +80,25 @@ Useful flags:
 - `--profile NAME` — use a specific configured endpoint
 - `--protocol openai|gemini` — pick the first profile of that protocol (only use `gemini` when asked)
 - `--model MODEL` — one-off model override
-- `--size 1024x1024`, `--aspect 1:1` (Gemini), `--quality high`, `--n 2`
+- `--size 1024x1024|4K|auto` — explicit size or resolution tier; leave empty for automatic matching
+- `--aspect 16:9` — explicit aspect ratio (Gemini uses `imageConfig.aspectRatio`)
+- `--quality high`, `--n 2` — rendering options
 - `--image path.png` — reference / source image, repeatable
 - `--mask mask.png` — inpaint; same size as the source (OpenAI: transparent area; Gemini: white area = repaint region)
 - `--out DIR` — output directory (default `./imagegen-output`)
 
-The script prints one JSON line last. It contains `ok`, `protocol`, `model`, `images[].path`, `sha256`, and `preview_md`. Use those paths; do not parse any other stdout line.
+The script prints one JSON line last. It contains `ok`, `protocol`, `model`, `layout`, `images[].path`, `sha256`, and `preview_md`. Use those paths; do not parse any other stdout line.
 
 Timeouts: image generation can take minutes. Give the command at least 180 seconds (360 for large/high-quality images) and do not kill it early.
+
+### Automatic size and aspect ratio
+
+The selected model's official preset is applied automatically. Priority: **explicit `--size` / `--aspect` > reference image > default**.
+
+- No explicit value and no reference image: **1:1 + 4K**. For GPT models this resolves to `2880x2880` (largest square under the official 8,294,400-pixel / 3840-edge cap); for Gemini it is `aspectRatio: 1:1` + `imageSize: 4K`.
+- No explicit value but an `--image` reference: read its pixel dimensions and pick the **nearest official ratio**; keep the 4K tier. Exact official sizes are preferred when they match.
+- Unsupported values are snapped to the nearest official preset and explained in `layout.notes`. Models without 4K support (e.g. `gemini-3.1-flash-lite-image`) fall back to their highest supported size.
+- Do not guess model capabilities. See [references/model-presets.md](references/model-presets.md) for the full official model/ratio/resolution tables and source links.
 
 ## 4. Show the result in the conversation
 
@@ -139,6 +151,7 @@ The browser console also exposes switch / delete / save buttons, so the user can
 - Details and gateway quirks: [references/protocols.md](references/protocols.md)
 - Key storage and configuration details: [references/configuration.md](references/configuration.md)
 - Editing and mask conventions: [references/editing.md](references/editing.md)
+- Official size / ratio / resolution presets: [references/model-presets.md](references/model-presets.md)
 - Per-agent install commands (npx / scripts / manual): [references/installation.md](references/installation.md)
 
 ## 8. Per-agent invocation
@@ -151,4 +164,4 @@ The exact trigger syntax differs by agent (`/universal-image-gen` in Claude Code
 python SKILL_DIR/scripts/selftest.py
 ```
 
-It mocks both APIs and checks generation, byte fidelity, profile switching, and CLI image editing. No real key or network needed.
+It mocks both APIs and checks generation, byte fidelity, profile switching, official preset matching, and CLI image editing. No real key or network needed.

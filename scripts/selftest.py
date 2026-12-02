@@ -8,9 +8,11 @@ import argparse
 import base64
 import json
 import os
+import struct
 import sys
 import tempfile
 import threading
+import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -22,7 +24,17 @@ PNG_1PX = base64.b64decode(
 PNG_B64 = base64.b64encode(PNG_1PX).decode("ascii")
 
 
+def png_with_dims(width: int, height: int) -> bytes:
+    def chunk(tag: bytes, payload: bytes) -> bytes:
+        return (struct.pack(">I", len(payload)) + tag + payload
+                + struct.pack(">I", zlib.crc32(tag + payload) & 0xffffffff))
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IEND", b""))
+
+
 class MockHandler(BaseHTTPRequestHandler):
+    requests: list[tuple[str, dict]] = []
+
     def log_message(self, *args):
         pass
 
@@ -38,13 +50,18 @@ class MockHandler(BaseHTTPRequestHandler):
         if self.path.startswith("/v1/models"):
             self._send({"data": [{"id": "gpt-image-test"}, {"id": "gpt-image-2.5-sunburst"}]})
         elif self.path.startswith("/v1beta/models"):
-            self._send({"models": [{"name": "models/gemini-2.5-flash-image"}]})
+            self._send({"models": [{"name": "models/gemini-3.1-flash-image"}]})
         else:
             self._send({"error": "not found"})
 
     def do_POST(self):
         length = int(self.headers.get("Content-Length") or 0)
-        self.rfile.read(length)
+        raw = self.rfile.read(length)
+        try:
+            body = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            body = {"_multipart": True}
+        self.requests.append((self.path, body))
         if self.path.endswith("/images/generations") or self.path.endswith("/images/edits"):
             self._send({"data": [{"b64_json": PNG_B64}]})
         elif "generateContent" in self.path:
@@ -59,7 +76,7 @@ def _args(base: str, protocol: str, profile: str, out: str) -> argparse.Namespac
     return argparse.Namespace(
         prompt="测试提示词：一只橘猫", image=None, mask=None,
         profile=profile, protocol=protocol if protocol else None, model=None,
-        size="auto", aspect=None, quality=None, n=1, format="png",
+        size=None, aspect=None, quality=None, n=1, format="png",
         out=out, filename="test-" + protocol, timeout=30,
     )
 
@@ -73,6 +90,7 @@ def main() -> int:
 
         import config as config_mod
         import imagegen
+        import presets
         import secret_store
 
         server = ThreadingHTTPServer(("127.0.0.1", 0), MockHandler)
@@ -113,6 +131,55 @@ def main() -> int:
                 assert not (Path(out) / "studio.html").exists()
                 results.append({"case": f"{proto} 协议生成 + 原图字节保真 + Markdown 预览",
                                 "passed": True, "detail": str(images[0].name)})
+
+            # 3b. official presets and automatic matching
+            openai_default = presets.resolve_layout("openai", "gpt-image-2.5-sunburst")
+            assert openai_default["size"] == "2880x2880"
+            assert openai_default["aspect"] is None
+            assert openai_default["source"] == "default"
+            gemini_default = presets.resolve_layout("gemini", "gemini-3.1-flash-image")
+            assert gemini_default["size"] == "4K" and gemini_default["aspect"] == "1:1"
+            lite = presets.resolve_layout("gemini", "gemini-3.1-flash-lite-image")
+            assert lite["size"] == "1K" and lite["notes"]
+
+            ref_wide = png_with_dims(1920, 1080)
+            by_ref_openai = presets.resolve_layout(
+                "openai", "gpt-image-2.5-sunburst", reference_images=[ref_wide])
+            assert by_ref_openai["size"] == "3840x2160"
+            assert by_ref_openai["source"] == "reference"
+            by_ref_gemini = presets.resolve_layout(
+                "gemini", "gemini-3.1-flash-image", reference_images=[ref_wide])
+            assert by_ref_gemini["aspect"] == "16:9" and by_ref_gemini["size"] == "4K"
+            nearest = presets.resolve_layout(
+                "gemini", "gemini-3.1-flash-image",
+                reference_images=[png_with_dims(1000, 700)])
+            assert nearest["aspect"] == "3:2"
+            explicit = presets.resolve_layout(
+                "gemini", "gemini-3.1-flash-image", size="2K", aspect="9:16")
+            assert explicit["size"] == "2K" and explicit["aspect"] == "9:16"
+            assert explicit["source"] == "explicit"
+            aspect_only = presets.resolve_layout(
+                "openai", "gpt-image-2.5-sunburst", aspect="16:9")
+            assert aspect_only["size"] == "3840x2160"
+            tier_1k = presets.resolve_layout(
+                "openai", "gpt-image-2.5-sunburst", size="1K")
+            assert tier_1k["size"] == "1024x1024"
+            tier_2k = presets.resolve_layout(
+                "openai", "gpt-image-2.5-sunburst", size="2K", aspect="16:9")
+            assert tier_2k["size"] == "2048x1152"
+            nb21 = presets.resolve_layout("gemini", "gemini-nano-banana-2.1")
+            assert nb21["size"] == "4K" and not nb21["notes"]
+
+            gen_bodies = [b for p, b in MockHandler.requests
+                          if p.endswith("/images/generations")]
+            gemini_bodies = [b for p, b in MockHandler.requests
+                             if "generateContent" in p]
+            assert gen_bodies and gen_bodies[0]["size"] == "2880x2880"
+            assert gemini_bodies
+            assert gemini_bodies[0]["generationConfig"]["imageConfig"] == {
+                "aspectRatio": "1:1", "imageSize": "4K"}
+            results.append({"case": "官方预设自动匹配（默认/参考图/就近/显式/不支持回退）",
+                            "passed": True, "detail": "两协议实际请求体已核对"})
 
             # 4. CLI image editing with --image + --mask
             source = root / "source.png"

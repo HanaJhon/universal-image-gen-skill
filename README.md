@@ -10,6 +10,7 @@
 - 原图不重编码：上游返回什么字节就落盘什么字节，报告里附 SHA-256
 - 对话内预览：PNG 原图 + `preview.md` Markdown 链接，点开即可查看、保存原图
 - 图生图/局部重绘：用 `--image` + `--mask` 交给后端处理（无内置编辑器）
+- 官方尺寸预设：按所选 GPT / Nano Banana 模型自动匹配分辨率与比例；无要求时默认 1:1 + 4K，有参考图时按参考图比例就近匹配
 - 多配置：可建多个两种协议的配置，切换配置、切换配置内默认模型
 - 密钥安全：密钥不进聊天记录；Windows 用 DPAPI、其他平台优先用系统钥匙串
 - 零三方依赖：Python 3.10+ 标准库即可运行
@@ -150,6 +151,7 @@ Harness 只扫描技能根目录一层，所以 `SKILL.md` 必须直接位于 `u
 
 - “画一只在雨夜窗台上的橘猫，赛博朋克风格” → 用默认 OpenAI 网关生成
 - “用 Gemini 原生协议生成一张 16:9 的城市夜景” → 切到 Gemini 后端
+- “默认 4K 正方形出图” / “照这张参考图的比例出一张 4K” → 自动匹配官方尺寸预设
 - “配置生图接口” → 打开本机浏览器配置引导
 - “切换生图配置” / “把默认模型改成 gpt-image-2.6-sunburst” → 管理配置
 - “把刚才那张图的左上角改成玻璃温室”（附上原图和蒙版）→ 用 `--image` + `--mask` 续作编辑
@@ -192,6 +194,16 @@ python scripts/imagegen.py generate --prompt "..." --out ./imagegen-output
 python scripts/imagegen.py generate --prompt "..." --protocol gemini --aspect 1:1
 ```
 
+### 尺寸 / 比例 / 分辨率
+
+默认规则：**用户没提要求、也没有参考图 → 1:1 + 4K**；**没提要求但有参考图 → 匹配参考图比例或尺寸（官方数据匹配不上就取临近值）+ 4K**。不支持 4K 的模型会自动降到其官方最高档，并在 JSON 的 `layout.notes` 里说明。
+
+- GPT 图像模型：1:1 + 4K 会解析为 `2880x2880`（官方 8,294,400 像素 / 3840 边长上限内最大的正方形）；16:9 为 `3840x2160`，9:16 为 `2160x3840`。
+- Gemini Nano Banana：发送 `imageConfig.aspectRatio` + `imageConfig.imageSize`，4K 对应 `4096x4096` 级别。
+- 显式参数优先：`--size 4K --aspect 16:9`、`--size 3840x2160`、`--size 2K` 均可。
+
+完整官方数据与来源见 [references/model-presets.md](references/model-presets.md)。
+
 图生图 / 局部重绘（无内置编辑器，需提供原图与同尺寸蒙版）：
 
 ```bash
@@ -228,6 +240,7 @@ python scripts/selftest.py
 - [references/protocols.md](references/protocols.md) — 两种协议细节
 - [references/configuration.md](references/configuration.md) — 配置与密钥存储
 - [references/editing.md](references/editing.md) — 编辑与蒙版约定
+- [references/model-presets.md](references/model-presets.md) — GPT / Nano Banana 官方尺寸、比例、分辨率数据
 - [references/installation.md](references/installation.md) — 各主流 Agent 便捷安装命令
 
 ## License

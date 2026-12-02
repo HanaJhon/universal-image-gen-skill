@@ -9,6 +9,7 @@ import base64
 import hashlib
 import json
 import os
+import struct
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -84,6 +85,53 @@ def detect_mime(data: bytes) -> str:
     if data.startswith((b"GIF87a", b"GIF89a")):
         return "image/gif"
     return "application/octet-stream"
+
+
+def image_dimensions(data: bytes) -> tuple[int, int] | None:
+    """Read pixel dimensions from common image headers, without third-party libs."""
+    try:
+        if data.startswith(b"\x89PNG\r\n\x1a\n") and len(data) >= 24:
+            return struct.unpack(">II", data[16:24])
+        if data.startswith(b"\xff\xd8\xff"):
+            i = 2
+            while i + 9 < len(data):
+                if data[i] != 0xFF:
+                    i += 1
+                    continue
+                while i < len(data) and data[i] == 0xFF:
+                    i += 1
+                if i >= len(data):
+                    break
+                marker = data[i]
+                i += 1
+                if marker in (0xD8, 0xD9) or 0xD0 <= marker <= 0xD7:
+                    continue
+                if i + 2 > len(data):
+                    break
+                length = struct.unpack(">H", data[i:i + 2])[0]
+                if length < 2:
+                    break
+                if (0xC0 <= marker <= 0xCF) and marker not in (0xC4, 0xC8, 0xCC):
+                    if i + 7 <= len(data):
+                        h, w = struct.unpack(">HH", data[i + 3:i + 7])
+                        if w and h:
+                            return w, h
+                i += length
+        if data.startswith((b"GIF87a", b"GIF89a")) and len(data) >= 10:
+            return struct.unpack("<HH", data[6:10])
+        if data[:4] == b"RIFF" and data[8:12] == b"WEBP" and len(data) >= 30:
+            chunk = data[12:16]
+            if chunk == b"VP8X":
+                w = int.from_bytes(data[24:27], "little") + 1
+                h = int.from_bytes(data[27:30], "little") + 1
+                return w, h
+            if chunk == b"VP8 " and len(data) >= 30:
+                w = struct.unpack("<H", data[26:28])[0] & 0x3FFF
+                h = struct.unpack("<H", data[28:30])[0] & 0x3FFF
+                return w, h
+    except (struct.error, IndexError, ValueError):
+        return None
+    return None
 
 
 def ext_for_mime(mime: str) -> str:

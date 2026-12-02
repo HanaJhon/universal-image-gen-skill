@@ -26,7 +26,7 @@ class GeminiNativeBackend(BaseBackend):
 
     @staticmethod
     def _model_name(profile: dict[str, Any]) -> str:
-        model = (profile.get("default_model") or "gemini-2.5-flash-image").strip()
+        model = (profile.get("default_model") or "gemini-3.1-flash-image").strip()
         return model[len("models/"):] if model.startswith("models/") else model
 
     def _auth(self, profile: dict[str, Any], key: str) -> tuple[dict[str, str], str]:

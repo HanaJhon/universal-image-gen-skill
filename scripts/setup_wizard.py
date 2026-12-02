@@ -71,8 +71,9 @@ def main(argv: list[str] | None = None) -> int:
     preferred = [m for m in models if any(h in m.lower() for h in IMAGE_HINTS)]
     candidates = preferred or models
     suggested = ""
-    for want in ("gpt-image-2.5-sunburst", "gpt-image-2.6-sunburst", "gpt-image-2",
-                 "gemini-2.5-flash-image", "gemini-3.1-flash-image"):
+    for want in ("gpt-image-2.6-sunburst", "gpt-image-2.5-sunburst", "gpt-image-2",
+                 "gemini-nano-banana-2.1", "gemini-3.1-flash-image",
+                 "gemini-2.5-flash-image"):
         if want in candidates:
             suggested = want
             break
@@ -95,7 +96,7 @@ def main(argv: list[str] | None = None) -> int:
             model = suggested
     else:
         model = input(f"请输入默认模型名"
-                      f"（{ 'gpt-image-2.5-sunburst' if protocol == 'openai' else 'gemini-2.5-flash-image' }）：").strip()
+                      f"（{ 'gpt-image-2.6-sunburst' if protocol == 'openai' else 'gemini-3.1-flash-image' }）：").strip()
 
     cfg = load_config()
     prefix = "openai" if protocol == "openai" else "gemini"

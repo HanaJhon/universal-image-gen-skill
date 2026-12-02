@@ -24,6 +24,7 @@ from backends import get_backend
 from common import (config_path, detect_mime, ext_for_mime, load_config,
                     sha256, config_path as _config_path)
 from config import active_profile, public_view
+import presets
 import secret_store
 import config as config_mod
 import setup_wizard
@@ -114,15 +115,23 @@ def cmd_generate(args: argparse.Namespace) -> int:
     if not prompt:
         raise RuntimeError("缺少提示词：请用 --prompt 提供")
 
+    model = profile.get("default_model") or ""
+    layout = presets.resolve_layout(
+        protocol, model, size=args.size, aspect=args.aspect,
+        reference_images=images,
+    )
+    size = layout["size"]
+    aspect = layout["aspect"]
+
     started = time.time()
     if images or mask is not None:
         results = backend.edit(profile, key, prompt=prompt, images=images, mask=mask,
-                               size=args.size, quality=args.quality, aspect=args.aspect,
+                               size=size, quality=args.quality, aspect=aspect,
                                n=args.n, output_format=args.format, timeout=args.timeout)
         mode = "inpaint" if mask is not None else "image-to-image"
     else:
-        results = backend.generate(profile, key, prompt=prompt, size=args.size,
-                                   quality=args.quality, aspect=args.aspect,
+        results = backend.generate(profile, key, prompt=prompt, size=size,
+                                   quality=args.quality, aspect=aspect,
                                    n=args.n, output_format=args.format,
                                    timeout=args.timeout)
 
@@ -146,6 +155,7 @@ def cmd_generate(args: argparse.Namespace) -> int:
         "profile": profile["name"],
         "protocol": protocol,
         "model": profile.get("default_model"),
+        "layout": layout,
         "prompt": prompt,
         "elapsed_seconds": round(time.time() - started, 2),
         "original_bytes_preserved": True,
@@ -172,7 +182,8 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--profile", help="指定配置名")
     g.add_argument("--protocol", choices=["openai", "gemini"], help="只指定协议时自动选择对应配置")
     g.add_argument("--model", help="本次临时使用的模型")
-    g.add_argument("--size", default="auto", help="如 1024x1024 / auto")
+    g.add_argument("--size", default=None,
+                   help="显式尺寸：1024x1024 / 4K / auto；留空则按模型官方数据自动匹配")
     g.add_argument("--aspect", help="Gemini 宽高比，如 1:1 / 16:9")
     g.add_argument("--quality", help="low / medium / high / xhigh / max")
     g.add_argument("--n", type=int, default=1)

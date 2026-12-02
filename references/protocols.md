@@ -19,7 +19,7 @@ Generate body:
   "model": "gpt-image-2.5-sunburst",
   "prompt": "...",
   "n": 1,
-  "size": "auto",
+  "size": "2880x2880",
   "output_format": "png",
   "quality": "high"
 }
@@ -45,17 +45,17 @@ Default base: `https://generativelanguage.googleapis.com`. Auth: `x-goog-api-key
   "contents": [{"role": "user", "parts": [{"text": "..."}]}],
   "generationConfig": {
     "responseModalities": ["TEXT", "IMAGE"],
-    "imageConfig": {"aspectRatio": "1:1", "imageSize": "1K"}
+    "imageConfig": {"aspectRatio": "1:1", "imageSize": "4K"}
   }
 }
 ```
 
 Image bytes are returned in `candidates[].content.parts[].inlineData.data` (base64) with `mimeType`. If no image comes back, the text parts are surfaced as the error — usually a safety block or a model that does not support image output.
 
-For editing, input images and the mask are sent as additional `inlineData` parts. Gemini has no mask field, so a text instruction plus a white-on-black mask image is used; the workbench exports that form as `mask-gemini.png`.
+For editing, input images and the mask are sent as additional `inlineData` parts. Gemini has no mask field, so a text instruction plus a white-on-black mask image is used; prepare the mask externally and pass it with `--mask`.
 
 Each `generateContent` call returns one image, so `--n > 1` issues multiple calls.
 
 ## Model names change fast
 
-Provider model IDs are not hardcoded as a fixed list. The setup wizard and console fetch the live list from each endpoint. Sensible defaults are suggested (`gpt-image-2.5-sunburst` / `gemini-2.5-flash-image`) but the user picks the actual default model.
+Provider model IDs are not hardcoded as a fixed list. The setup wizard and console fetch the live list from each endpoint. Sensible defaults are suggested (`gpt-image-2.5-sunburst` / `gemini-3.1-flash-image`) but the user picks the actual default model. Once a model is chosen, [model-presets.md](model-presets.md) supplies its official size/ratio/resolution data.
