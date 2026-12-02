@@ -65,7 +65,7 @@ git clone https://github.com/HanaJhon/universal-image-gen-skill.git <上表路�
 
 Windows PowerShell 把 `~` 换成 `$env:USERPROFILE`（CMD 用 `%USERPROFILE%`）。WorkBuddy 也可直接在对话里说：“帮我安装 HanaJhon/universal-image-gen-skill 这个 skill”。
 
-完整命令、各 Agent 目录优先级与验证步骤见 [references/installation.md](references/installation.md)。安装后重启 Agent，让它重新扫描 skills 目录。`install.sh` / `install.ps1` 已自动装到下表所有位置；也可以只挑需要的目录手动放一份。
+完整命令、各 Agent 目录优先级与验证步骤见 [references/installation.md](references/installation.md)。安装后重启 Agent，让它重新扫描 skills 目录。`install.sh` / `install.ps1` 会自动装到上表所有位置；也可以只挑需要的目录手动放一份。
 
 ## 各主流 Agent 使用方式
 
@@ -85,11 +85,11 @@ Windows PowerShell 把 `~` 换成 `$env:USERPROFILE`（CMD 用 `%USERPROFILE%`�
 
 ### WorkBuddy
 
-已装在 `~/.workbuddy/skills/universal-image-gen`。直接在对话里说“画一只雨夜窗台上的橘猫”即可；说“配置生图接口”会进入本机浏览器配置引导。生成完成后会把 `image.png` 和 `studio.html` 一起交给文件预览，`studio.html` 在右侧预览面板里可直接裁剪、涂蒙版、扩图、下载原图。
+安装到 `~/.workbuddy/skills/universal-image-gen`。直接在对话里说“画一只雨夜窗台上的橘猫”即可；说“配置生图接口”会进入本机浏览器配置引导。生成完成后会把 `image.png` 和 `studio.html` 一起交给文件预览，`studio.html` 在右侧预览面板里可直接裁剪、涂蒙版、扩图、下载原图。
 
 ### Claude Code
 
-已装在 `~/.claude/skills/universal-image-gen`。默认既会自动匹配，也能手动调用：
+安装到 `~/.claude/skills/universal-image-gen`。默认既会自动匹配，也能手动调用：
 
 ```
 /universal-image-gen 画一只赛博朋克风格的橘猫
@@ -99,7 +99,7 @@ Windows PowerShell 把 `~` 换成 `$env:USERPROFILE`（CMD 用 `%USERPROFILE%`�
 
 ### OpenAI Codex CLI
 
-已装在 `~/.codex/skills/` 和共用的 `~/.agents/skills/`。显式调用用 `$` 前缀，或用 `/skills` 查看列表：
+安装到 `~/.codex/skills/` 和共用的 `~/.agents/skills/`。显式调用用 `$` 前缀，或用 `/skills` 查看列表：
 
 ```
 $universal-image-gen 画一只赛博朋克风格的橘猫
@@ -109,7 +109,7 @@ $universal-image-gen 画一只赛博朋克风格的橘猫
 
 ### Gemini CLI
 
-已装在 `~/.gemini/skills/`。技能属于实验功能，若列表里看不到，先在 `/settings` 里搜索“skills”并开启 `experimental.skills`，或执行：
+安装到 `~/.gemini/skills/`。技能属于实验功能，若列表里看不到，先在 `/settings` 里搜索“skills”并开启 `experimental.skills`，或执行：
 
 ```
 /skills list
@@ -126,7 +126,7 @@ gemini skills install https://github.com/HanaJhon/universal-image-gen-skill
 
 ### DeepSeek Harness（dsh）
 
-已装在 `~/.dsh/skills/` 和共用的 `~/.agents/skills/`。两者都受支持，优先级是项目 `.dsh/skills/` > 项目 `.agents/skills/` > 用户 `~/.dsh/skills/` > 用户 `~/.agents/skills/`。
+安装到 `~/.dsh/skills/` 和共用的 `~/.agents/skills/`。两者都受支持，优先级是项目 `.dsh/skills/` > 项目 `.agents/skills/` > 用户 `~/.dsh/skills/` > 用户 `~/.agents/skills/`。
 
 ```
 /universal-image-gen 生成一张雨夜橘猫
@@ -136,13 +136,13 @@ Harness 只扫描技能根目录一层，所以 `SKILL.md` 必须直接位于 `u
 
 ### DeepSeek TUI
 
-已装在 `~/.deepseek/skills/`。按技能名调用，或直接描述任务；安装后重启 TUI 使其重新发现技能。也可用 `/skill install` 从 GitHub 安装。
+安装到 `~/.deepseek/skills/`。按技能名调用，或直接描述任务；安装后重启 TUI 使其重新发现技能。也可用 `/skill install` 从 GitHub 安装。
 
 ### Cursor / OpenClaw / Amp
 
-- **Cursor**：已放在项目级 `.cursor/skills/`（需在安装时传 `--project <项目路径>`）。Cursor 对 SKILL.md 的支持是项目级、部分性的；最稳妥的做法是同时保留 `~/.agents/skills/` 那份，并在对话里直接描述需求。
-- **OpenClaw**：已装在 `~/.openclaw/skills/`，按名称或自然语言触发，社区技能格式通用。
-- **Amp**：已装在 `~/.config/amp/skills/`，同上。
+- **Cursor**：安装到项目级 `.cursor/skills/`（需在安装时传 `--project <项目路径>`）。Cursor 对 SKILL.md 的支持是项目级、部分性的；最稳妥的做法是同时保留 `~/.agents/skills/` 那份，并在对话里直接描述需求。
+- **OpenClaw**：安装到 `~/.openclaw/skills/`，按名称或自然语言触发，社区技能格式通用。
+- **Amp**：安装到 `~/.config/amp/skills/`，同上。
 
 ### 各 Agent 通用的说法
 
@@ -227,6 +227,7 @@ python scripts/selftest.py
 - [references/protocols.md](references/protocols.md) — 两种协议细节
 - [references/configuration.md](references/configuration.md) — 配置与密钥存储
 - [references/editing.md](references/editing.md) — 编辑与蒙版约定
+- [references/installation.md](references/installation.md) — 各主流 Agent 便捷安装命令
 
 ## License
 
