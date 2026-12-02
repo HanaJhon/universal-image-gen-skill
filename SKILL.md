@@ -5,7 +5,7 @@ license: MIT
 compatibility: "Python 3.10+. No third-party packages required. Needs network access to the configured image API."
 metadata:
   author: Lochou
-  version: "1.2.0"
+  version: "1.2.1"
   protocol_default: openai
 ---
 

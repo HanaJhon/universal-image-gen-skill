@@ -169,6 +169,13 @@ def main() -> int:
             assert tier_2k["size"] == "2048x1152"
             nb21 = presets.resolve_layout("gemini", "gemini-nano-banana-2.1")
             assert nb21["size"] == "4K" and not nb21["notes"]
+            nbpro = presets.resolve_layout("gemini", "nano-banana-pro")
+            assert nbpro["model_preset"] == "Nano Banana Pro"
+            assert nbpro["size"] == "4K" and nbpro["aspect"] == "1:1"
+            assert nbpro["source"] == "default" and not nbpro["notes"]
+            nbpro_wide = presets.resolve_layout(
+                "gemini", "nano-banana-pro", aspect="1:4")
+            assert nbpro_wide["aspect"] != "1:4" and nbpro_wide["notes"]
 
             gen_bodies = [b for p, b in MockHandler.requests
                           if p.endswith("/images/generations")]

@@ -63,11 +63,11 @@ This is why the skill's "1:1 + 4K" default becomes `2880x2880` for GPT models, n
 
 | Model ID | Alias recognized by skill | Resolutions | Aspect ratios | Official default |
 |---|---|---|---|---|
-| `gemini-nano-banana-2.1` | same | `1K`, `2K`, `4K` | 14 | `1K` |
-| `gemini-3.1-flash-image` | `gemini-nano-banana-2` | `0.5K`, `1K`, `2K`, `4K` | 14 | `1K` |
-| `gemini-3.1-flash-lite-image` | `gemini-nano-banana-2-lite` | `1K` only (2K/4K unsupported) | 14 | `1K` |
-| `gemini-3-pro-image` | `gemini-nano-banana-pro` | `1K`, `2K`, `4K` | 10 | `1K` |
-| `gemini-2.5-flash-image` | `gemini-nano-banana`, `gemini-2.5-flash-image-preview` | `1K` only | 10 | `1K` |
+| `gemini-nano-banana-2.1` | `gemini-nano-banana-2.1`, `nano-banana-2.1` | `1K`, `2K`, `4K` | 14 | `1K` |
+| `gemini-3.1-flash-image` | `gemini-nano-banana-2`, `nano-banana-2` | `0.5K`, `1K`, `2K`, `4K` | 14 | `1K` |
+| `gemini-3.1-flash-lite-image` | `gemini-nano-banana-2-lite`, `nano-banana-2-lite` | `1K` only (2K/4K unsupported) | 14 | `1K` |
+| `gemini-3-pro-image` | `gemini-nano-banana-pro`, `nano-banana-pro` | `1K`, `2K`, `4K` | 10 | `1K` |
+| `gemini-2.5-flash-image` | `gemini-nano-banana`, `nano-banana`, `gemini-2.5-flash-image-preview` | `1K` only | 10 | `1K` |
 
 Square-pixel examples published by Google: `1K = 1024x1024`, `2K = 2048x2048`, `4K = 4096x4096`; `0.5K = 512px`. The `imageSize` value for 0.5K is the literal string `512` (not `0.5K` or `512K`), and `K` must be uppercase.
 

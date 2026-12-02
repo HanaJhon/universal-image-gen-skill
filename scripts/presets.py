@@ -109,10 +109,15 @@ GEMINI_PRESETS = [
 
 GEMINI_ALIASES = {
     "gemini-nano-banana-2.1": "gemini-nano-banana-2.1",
+    "nano-banana-2.1": "gemini-nano-banana-2.1",
     "gemini-nano-banana-2": "gemini-3.1-flash-image",
+    "nano-banana-2": "gemini-3.1-flash-image",
     "gemini-nano-banana-2-lite": "gemini-3.1-flash-lite-image",
+    "nano-banana-2-lite": "gemini-3.1-flash-lite-image",
     "gemini-nano-banana-pro": "gemini-3-pro-image",
+    "nano-banana-pro": "gemini-3-pro-image",
     "gemini-nano-banana": "gemini-2.5-flash-image",
+    "nano-banana": "gemini-2.5-flash-image",
 }
 
 RESOLUTION_ALIASES = {
