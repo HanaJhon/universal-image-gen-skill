@@ -5,7 +5,7 @@ license: MIT
 compatibility: "Python 3.10+. No third-party packages required. Needs network access to the configured image API."
 metadata:
   author: Lochou
-  version: "1.2.2"
+  version: "1.3.0"
   protocol_default: openai
 ---
 
@@ -93,12 +93,14 @@ Timeouts: image generation can take minutes. Give the command at least 180 secon
 
 ### Automatic size and aspect ratio
 
-The selected model's official preset is applied automatically. Priority: **explicit `--size` / `--aspect` > reference image > default**.
+The selected **model's** official preset is applied automatically — presets are keyed by model name, **never by protocol**. A nano-banana model is 1:1 + 4K on a grsai OpenAI-compatible profile just as it is on Gemini native. Priority: **explicit `--size` / `--aspect` > reference image > default**.
 
-- No explicit value and no reference image: **1:1 + 4K**. For GPT models this resolves to `2880x2880` (largest square under the official 8,294,400-pixel / 3840-edge cap); for Gemini it is `aspectRatio: 1:1` + `imageSize: 4K`.
+- No explicit value and no reference image: **1:1 + 4K**. Pixel-style models (GPT) resolve to `2880x2880` (largest square under the official 8,294,400-pixel / 3840-edge cap); tier-style models (Nano Banana) use `aspectRatio: 1:1` + `imageSize: 4K` = 4096x4096.
 - No explicit value but an `--image` reference: read its pixel dimensions and pick the **nearest official ratio**; keep the 4K tier. Exact official sizes are preferred when they match.
 - Unsupported values are snapped to the nearest official preset and explained in `layout.notes`. Models without 4K support (e.g. `gemini-3.1-flash-lite-image`) fall back to their highest supported size.
 - Do not guess model capabilities. See [references/model-presets.md](references/model-presets.md) for the full official model/ratio/resolution tables and source links.
+
+**grsai gateway quirk:** grsai's OpenAI-compatible endpoint silently ignores size params on nano-banana models and returns ~1024x1024. When a profile uses a grsai base URL with a `nano-banana*` model, the skill automatically routes to grsai's native async task API so 4K actually applies. The saved profile is unchanged; the report shows `protocol: grsai`, `configured_protocol: openai`, `routed: true`. GPT models and other gateways are unaffected.
 
 ## 4. Show the result in the conversation
 

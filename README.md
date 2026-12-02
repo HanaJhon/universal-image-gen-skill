@@ -10,7 +10,8 @@
 - 原图不重编码：上游返回什么字节就落盘什么字节，报告里附 SHA-256
 - 对话内预览：PNG 原图 + `preview.md` Markdown 链接，点开即可查看、保存原图
 - 图生图/局部重绘：用 `--image` + `--mask` 交给后端处理（无内置编辑器）
-- 官方尺寸预设：按所选 GPT / Nano Banana 模型自动匹配分辨率与比例；无要求时默认 1:1 + 4K，有参考图时按参考图比例就近匹配
+- 官方尺寸预设：按所选模型名（而非协议）自动匹配分辨率与比例；无要求时默认 1:1 + 4K，有参考图时按参考图比例就近匹配
+- grsai 网关自适应：grsai + nano-banana 自动改走原生任务接口，4K 真正生效（兼容接口会静默降到 1K）
 - 多配置：可建多个两种协议的配置，切换配置、切换配置内默认模型
 - 密钥安全：密钥不进聊天记录；Windows 用 DPAPI、其他平台优先用系统钥匙串
 - 零三方依赖：Python 3.10+ 标准库即可运行
@@ -196,11 +197,15 @@ python scripts/imagegen.py generate --prompt "..." --protocol gemini --aspect 1:
 
 ### 尺寸 / 比例 / 分辨率
 
+**预设由模型名决定，不由协议决定。** 同一个 nano-banana-pro，无论用 Gemini 原生、grsai 任务接口还是 OpenAI 兼容网关访问，都是 1:1 + 4K（4096×4096），不会被当成 GPT 模型。协议只决定请求怎么发：像素风格发 `size=WxH`，档位风格发比例 + 分辨率档位。只有完全未知的模型名才用协议兜底选通用预设。
+
 默认规则：**用户没提要求、也没有参考图 → 1:1 + 4K**；**没提要求但有参考图 → 匹配参考图比例或尺寸（官方数据匹配不上就取临近值）+ 4K**。不支持 4K 的模型会自动降到其官方最高档，并在 JSON 的 `layout.notes` 里说明。
 
 - GPT 图像模型：1:1 + 4K 会解析为 `2880x2880`（官方 8,294,400 像素 / 3840 边长上限内最大的正方形）；16:9 为 `3840x2160`，9:16 为 `2160x3840`。
-- Gemini Nano Banana：发送 `imageConfig.aspectRatio` + `imageConfig.imageSize`，4K 对应 `4096x4096` 级别。
+- Gemini Nano Banana：发送 `aspectRatio` + `imageSize`，4K 对应 `4096x4096`。
 - 显式参数优先：`--size 4K --aspect 16:9`、`--size 3840x2160`、`--size 2K` 均可。
+
+**grsai 网关注意**：grsai 的 OpenAI 兼容接口会静默忽略 nano-banana 的尺寸参数（实测无论传什么都返回约 1K）。当配置是 grsai 接口 + `nano-banana*` 模型时，技能会自动改走 grsai 原生异步任务接口，让 4K 真正生效。你的配置不用改，报告的 JSON 会显示 `protocol: "grsai"`、`configured_protocol: "openai"`、`routed: true`。GPT 模型和其他网关不受影响。
 
 完整官方数据与来源见 [references/model-presets.md](references/model-presets.md)。
 
@@ -221,7 +226,7 @@ python scripts/imagegen.py config model NAME MODEL
 python scripts/imagegen.py config remove NAME
 ```
 
-自检（mock 两个协议，不需要真实密钥或网络）：
+自检（mock 各协议，不需要真实密钥或网络）：
 
 ```bash
 python scripts/selftest.py

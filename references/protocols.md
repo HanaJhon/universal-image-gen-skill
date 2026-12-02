@@ -58,4 +58,16 @@ Each `generateContent` call returns one image, so `--n > 1` issues multiple call
 
 ## Model names change fast
 
-Provider model IDs are not hardcoded as a fixed list. The setup wizard and console fetch the live list from each endpoint. Sensible defaults are suggested (`gpt-image-2.5-sunburst` / `gemini-3.1-flash-image`) but the user picks the actual default model. Once a model is chosen, [model-presets.md](model-presets.md) supplies its official size/ratio/resolution data.
+Provider model IDs are not hardcoded as a fixed list. The setup wizard and console fetch the live list from each endpoint. Sensible defaults are suggested (`gpt-image-2.5-sunburst` / `gemini-3.1-flash-image`) but the user picks the actual default model. Once a model is chosen, [model-presets.md](model-presets.md) supplies its official size/ratio/resolution data — keyed by the **model name**, independent of which protocol/profile reaches it.
+
+## grsai native task API (auto-routed)
+
+grsai nodes (`grsai.dakka.com.cn`, `grsaiapi.com`) expose a native async task API in addition to the OpenAI-compatible surface:
+
+| Purpose | Endpoint |
+|---|---|
+| Submit | `POST {base}/v1/api/generate` — `{model, prompt, images[], aspectRatio, imageSize, replyType:"async"}` |
+| Poll | `GET {base}/v1/api/result?id={job_id}` → `status` + `results[].url` |
+| Models | `GET {base}/v1/models` (OpenAI surface) |
+
+The OpenAI-compatible `/v1/images/generations` endpoint silently drops size params for nano-banana models, so an OpenAI-protocol profile with a grsai base URL and a `nano-banana*` model is routed to this native API automatically. The report marks it with `protocol: "grsai"`, `configured_protocol: "openai"`, `routed: true`. Native `imageSize: "4K"` + `aspectRatio: "1:1"` produces 4096x4096. Transient TLS errors are retried and grsai's CN/global nodes are used for failover.

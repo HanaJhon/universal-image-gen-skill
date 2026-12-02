@@ -103,6 +103,22 @@ Official docs do **not** state that a reference image implicitly forces the outp
 
 ## Matching rules used by the skill
 
+### The preset comes from the MODEL, not the protocol
+
+A model's official data (ratios, resolution tiers) belongs to the model itself.
+`nano-banana-pro` is a Nano Banana Pro model whether you reach it through
+Gemini native, a grsai task API, or an OpenAI-compatible gateway — so it always
+resolves to `aspectRatio=1:1` + `imageSize=4K` (4096x4096), never a GPT-style
+`2880x2880`. Conversely `gpt-image-2` stays pixel-style (`2880x2880`) under any
+protocol label. Protocol only decides **how the request is transmitted**:
+`pixel` style sends `size=WxH`; `tier` style sends ratio + resolution tier.
+
+The only case where protocol is consulted for presets is a completely unknown
+model name with no official data to look up — then a generic preset matching
+the gateway's expression style is used as a last resort.
+
+### Value priority
+
 Priority: **explicit user value > reference image > default**.
 
 1. `--size` and/or `--aspect` given: use them. Unsupported values are snapped to the nearest official preset and reported in the JSON `layout.notes`.
@@ -113,4 +129,21 @@ Priority: **explicit user value > reference image > default**.
 3. No explicit value and no reference image: `1:1` + `4K`.
 4. If the chosen model cannot do 4K (for example `gemini-3.1-flash-lite-image` or GPT standard-size-only models), fall back to the highest officially supported size and say so in `layout.notes`.
 
-The JSON report includes a `layout` object with the chosen `size`, `aspect`, `resolution`, `model_preset`, `source`, `reference_size`, and any fallback `notes`.
+The JSON report includes a `layout` object with the chosen `size`, `aspect`,
+`resolution`, `model_preset`, `style`, `source`, `reference_size`, and any
+fallback `notes`.
+
+## Gateway quirk: grsai + nano-banana
+
+grsai's OpenAI-compatible `/v1/images/generations` endpoint **silently ignores**
+`size` / `imageSize` / `aspectRatio` for nano-banana models and returns arbitrary
+~1K images (observed 1024x1024, 1102x960, 1424x752 regardless of the value sent).
+Its native async task API does honour them.
+
+The skill therefore auto-routes: a profile with an OpenAI protocol, a grsai
+base URL (`grsai.dakka.com.cn` / `grsaiapi.com`), and a `nano-banana*` model is
+sent through the native `/v1/api/generate` + `/v1/api/result` backend. Your saved
+profile and protocol setting stay unchanged; the JSON report shows
+`protocol: "grsai"`, `configured_protocol: "openai"`, and `routed: true`.
+GPT models and non-grsai gateways are unaffected. The native backend retries
+transient TLS drops and fails over between grsai's CN/global nodes.

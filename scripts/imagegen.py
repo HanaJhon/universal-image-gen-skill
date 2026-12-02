@@ -20,7 +20,7 @@ from pathlib import Path
 # Allow running from any cwd via absolute path.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from backends import get_backend
+from backends import get_backend, effective_protocol
 from common import (config_path, detect_mime, ext_for_mime, load_config,
                     sha256, config_path as _config_path)
 from config import active_profile, public_view
@@ -92,7 +92,11 @@ def cmd_generate(args: argparse.Namespace) -> int:
         }, ensure_ascii=False))
         return 2
 
-    backend = get_backend(protocol)
+    # Some gateways (grsai) silently ignore size on nano-banana models via the
+    # OpenAI-compatible endpoint. Route those to the native task protocol while
+    # keeping the user's saved profile untouched.
+    effective = effective_protocol(profile)
+    backend = get_backend(effective)
     prompt = args.prompt or ""
     images: list[bytes] = []
     mask: bytes | None = None
@@ -117,7 +121,7 @@ def cmd_generate(args: argparse.Namespace) -> int:
 
     model = profile.get("default_model") or ""
     layout = presets.resolve_layout(
-        protocol, model, size=args.size, aspect=args.aspect,
+        effective, model, size=args.size, aspect=args.aspect,
         reference_images=images,
     )
     size = layout["size"]
@@ -153,7 +157,9 @@ def cmd_generate(args: argparse.Namespace) -> int:
         "ok": True,
         "mode": mode,
         "profile": profile["name"],
-        "protocol": protocol,
+        "protocol": effective,
+        "configured_protocol": protocol,
+        "routed": effective != protocol,
         "model": profile.get("default_model"),
         "layout": layout,
         "prompt": prompt,

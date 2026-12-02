@@ -93,7 +93,9 @@ GEMINI_PRESETS = [
         resolutions=["1K"], ratios=RATIOS_14, api_default="1K",
     ),
     _preset(
-        "gemini-3-pro-image", "gemini-nano-banana-pro", label="Nano Banana Pro",
+        "gemini-3-pro-image", "gemini-nano-banana-pro",
+        "nano-banana-pro-vip", "nano-banana-pro-cl", "nano-banana-pro-vt",
+        label="Nano Banana Pro",
         resolutions=["1K", "2K", "4K"], ratios=RATIOS_10, api_default="1K",
     ),
     _preset(
@@ -106,6 +108,17 @@ GEMINI_PRESETS = [
         resolutions=["1K", "2K", "4K"], ratios=RATIOS_14, api_default="1K",
     ),
 ]
+
+# Model data belongs to the model, NOT to the transport protocol. A nano-banana
+# model stays a nano-banana model whether it is reached via Gemini native, a
+# grsai task API, or an OpenAI-compatible gateway. Each preset carries a style:
+#   pixel -> express size as WxH (GPT/DALL-E family)
+#   tier  -> express size as aspectRatio + imageSize tier (Nano Banana family)
+for _p in OPENAI_PRESETS:
+    _p["style"] = "pixel"
+for _p in GEMINI_PRESETS:
+    _p["style"] = "tier"
+ALL_PRESETS = OPENAI_PRESETS + GEMINI_PRESETS
 
 GEMINI_ALIASES = {
     "gemini-nano-banana-2.1": "gemini-nano-banana-2.1",
@@ -138,23 +151,33 @@ def _norm_model(model: str | None) -> str:
     return GEMINI_ALIASES.get(value, value)
 
 
-def match_model(protocol: str, model: str | None) -> dict[str, Any]:
-    """Return the closest official preset for a model string."""
-    presets = OPENAI_PRESETS if protocol == "openai" else GEMINI_PRESETS
+def match_model(model: str | None, *, protocol: str | None = None) -> dict[str, Any]:
+    """Return the official preset for a model name, independent of protocol.
+
+    Model data (ratios, resolutions) is a property of the model itself. Protocol
+    only decides how the request is transmitted; it never selects the preset.
+    `protocol` is used only as a last-resort hint for completely unknown model
+    names, where no model-specific data exists to look up.
+    """
     value = _norm_model(model)
     # Sort by the longest *matching* key so gpt-image-2 does not swallow
     # gpt-image-2.5, and a short legacy alias cannot swallow Nano Banana 2.1.
     candidates: list[tuple[int, dict[str, Any]]] = []
-    for preset in presets:
+    for preset in ALL_PRESETS:
         if "__generic__" in preset["keys"]:
             continue
         matches = [k for k in preset["keys"] if k == value or k in value]
         if matches:
             candidates.append((max(len(k) for k in matches), preset))
     if candidates:
+        # Longest model key wins; on a tie prefer the more specific style order.
         candidates.sort(key=lambda item: item[0], reverse=True)
         return candidates[0][1]
-    return presets[-1]
+    # Truly unknown model: fall back to a generic preset, using protocol only
+    # as a hint for which expression style the gateway is likely to accept.
+    if protocol == "openai":
+        return OPENAI_PRESETS[-1]
+    return GEMINI_PRESETS[-1]
 
 
 def ratio_value(ratio: str) -> float:
@@ -246,12 +269,13 @@ def resolve_layout(protocol: str, model: str | None, *, size: str | None = None,
                    aspect: str | None = None,
                    reference_images: list[bytes] | None = None) -> dict[str, Any]:
     """Pick official size/aspect values, honoring explicit flags first."""
-    preset = match_model(protocol, model)
+    preset = match_model(model, protocol=protocol)
     notes: list[str] = []
     ref = _reference_dims(reference_images)
     explicit = bool(size) or bool(aspect)
+    style = preset["style"]
 
-    if protocol == "openai":
+    if style == "pixel":
         ratios = preset["ratios"]
         if size and str(size).strip().lower() == "auto" and not aspect:
             return {
@@ -303,7 +327,8 @@ def resolve_layout(protocol: str, model: str | None, *, size: str | None = None,
 
         return {
             "protocol": protocol, "model": model or "",
-            "model_preset": preset["label"], "size": chosen, "aspect": None,
+            "model_preset": preset["label"], "style": style,
+            "size": chosen, "aspect": None,
             "ratio": ratio, "resolution": tier,
             "source": "explicit" if explicit else ("reference" if ref else "default"),
             "reference_size": list(ref) if ref else None, "notes": notes,
@@ -337,7 +362,8 @@ def resolve_layout(protocol: str, model: str | None, *, size: str | None = None,
 
     return {
         "protocol": protocol, "model": model or "",
-        "model_preset": preset["label"], "size": GEMINI_API_SIZE[resolution],
+        "model_preset": preset["label"], "style": style,
+        "size": GEMINI_API_SIZE[resolution],
         "aspect": ratio, "ratio": ratio, "resolution": resolution,
         "source": "explicit" if explicit else ("reference" if ref else "default"),
         "reference_size": list(ref) if ref else None, "notes": notes,

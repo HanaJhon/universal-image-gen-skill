@@ -51,8 +51,23 @@ class MockHandler(BaseHTTPRequestHandler):
             self._send({"data": [{"id": "gpt-image-test"}, {"id": "gpt-image-2.5-sunburst"}]})
         elif self.path.startswith("/v1beta/models"):
             self._send({"models": [{"name": "models/gemini-3.1-flash-image"}]})
+        elif self.path.startswith("/v1/api/result"):
+            self._send({"status": "succeeded", "results": [{"url": self._image_url()}]})
+        elif self.path.startswith("/mock-image"):
+            body = PNG_1PX
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
         else:
             self._send({"error": "not found"})
+
+    @staticmethod
+    def _image_url() -> str:
+        handler = MockHandler
+        port = getattr(handler, "port", 0)
+        return f"http://127.0.0.1:{port}/mock-image.png"
 
     def do_POST(self):
         length = int(self.headers.get("Content-Length") or 0)
@@ -68,6 +83,8 @@ class MockHandler(BaseHTTPRequestHandler):
             self._send({"candidates": [{"content": {"parts": [
                 {"inlineData": {"mimeType": "image/png", "data": PNG_B64}}
             ]}}]})
+        elif self.path.endswith("/v1/api/generate"):
+            self._send({"id": "job-test", "status": "running"})
         else:
             self._send({"error": "not found"})
 
@@ -94,6 +111,7 @@ def main() -> int:
         import secret_store
 
         server = ThreadingHTTPServer(("127.0.0.1", 0), MockHandler)
+        MockHandler.port = server.server_address[1]
         threading.Thread(target=server.serve_forever, daemon=True).start()
         base = f"http://127.0.0.1:{server.server_address[1]}"
 
@@ -192,6 +210,57 @@ def main() -> int:
                 "aspectRatio": "1:1", "imageSize": "4K"}
             results.append({"case": "官方预设自动匹配（默认/参考图/就近/显式/不支持回退）",
                             "passed": True, "detail": "两协议实际请求体已核对"})
+
+            # 3c. model data is selected by MODEL NAME, not by protocol.
+            # nano-banana-pro must resolve to the Pro preset under every
+            # protocol label, with tier style (aspectRatio + 4K), never 2880x2880.
+            for proto in ("openai", "gemini", "grsai"):
+                resolved = presets.resolve_layout(proto, "nano-banana-pro")
+                assert resolved["model_preset"] == "Nano Banana Pro", (proto, resolved)
+                assert resolved["style"] == "tier", (proto, resolved)
+                assert resolved["size"] == "4K" and resolved["aspect"] == "1:1", (proto, resolved)
+                assert resolved["source"] == "default"
+            # A GPT model must stay pixel-style even if named under another protocol.
+            gpt_under_gemini = presets.resolve_layout("gemini", "gpt-image-2.6-sunburst")
+            assert gpt_under_gemini["style"] == "pixel"
+            assert gpt_under_gemini["size"] == "2880x2880"
+            results.append({"case": "预设由模型名定位（与协议无关）",
+                            "passed": True,
+                            "detail": "nano-banana-pro 在 openai/gemini/grsai 标签下均为 1:1+4K"})
+
+            # 3d. grsai gateway + nano-banana auto-routes to native protocol,
+            # so the size params actually take effect (openai compat silently
+            # ignores them and returns ~1024x1024).
+            from backends import effective_protocol
+            grsai_profile = {
+                "protocol": "openai",
+                "base_url": "https://grsai.dakka.com.cn/v1",
+                "default_model": "nano-banana-pro",
+            }
+            assert effective_protocol(grsai_profile) == "grsai"
+            # A GPT model on the same gateway must stay on the openai backend.
+            assert effective_protocol({**grsai_profile, "default_model": "gpt-image-2.6-sunburst"}) == "openai"
+            # Non-grsai gateways are unaffected.
+            assert effective_protocol({**grsai_profile, "base_url": "https://other.example/v1"}) == "openai"
+            results.append({"case": "grsai+nano-banana 自动路由到原生协议",
+                            "passed": True, "detail": "GPT 模型与其他网关不受影响"})
+
+            # 3e. exercise the grsai native backend end-to-end against the mock:
+            # it must send imageSize/aspectRatio and preserve downloaded bytes.
+            from backends import get_backend
+            grsai_backend = get_backend("grsai")
+            mock_profile = {"base_url": base, "default_model": "nano-banana-pro", "extra": {}}
+            MockHandler.requests.clear()
+            gen_results = grsai_backend.generate(
+                mock_profile, "test-key", prompt="测试", size="4K", aspect="1:1", timeout=30)
+            assert len(gen_results) == 1 and gen_results[0].data == PNG_1PX
+            grsai_bodies = [b for p, b in MockHandler.requests if p.endswith("/v1/api/generate")]
+            assert grsai_bodies, "grsai 原生提交端点未被调用"
+            assert grsai_bodies[0]["imageSize"] == "4K"
+            assert grsai_bodies[0]["aspectRatio"] == "1:1"
+            assert grsai_bodies[0]["replyType"] == "async"
+            results.append({"case": "grsai 原生后端：档位参数生效 + 字节保真",
+                            "passed": True, "detail": "imageSize=4K / aspectRatio=1:1 已核对"})
 
             # 4. CLI image editing with --image + --mask
             source = root / "source.png"
