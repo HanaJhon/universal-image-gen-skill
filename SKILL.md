@@ -1,11 +1,25 @@
 ---
 name: universal-image-gen
+display_name: 通用生图
+display_name_en: Universal Image Gen
 description: "Generate and edit images through OpenAI-compatible gateways or Gemini native API, with untouched original PNG output shown as an in-conversation preview and official size/aspect-ratio presets auto-matched to the selected GPT or Nano Banana model. Use whenever the user asks to 生图/画图/出图/生成图片/文生图/图生图/局部重绘/扩图/扩展图片, mentions image generation models (gpt-image, nano-banana, gemini-image, DALL-E, flux), asks for 4K/分辨率/尺寸/比例, wants to switch image API endpoints or default models, or needs to configure image-generation API keys. Default protocol is the OpenAI-compatible gateway; switch to Gemini native only when the user explicitly asks for it."
+description_zh: 跨 Agent 生图技能：默认走 OpenAI 兼容网关，按需切 Gemini 原生协议；原图字节不重编码，对话内预览原图，并按所选模型自动匹配官方尺寸与比例。
+description_en: Cross-agent image generation skill. OpenAI-compatible gateway by default, Gemini native on demand; original bytes preserved, previewed in-conversation, with official size and aspect-ratio presets matched to the selected model.
+version: 1.7.1
+author: Lochou
 license: MIT
 compatibility: "Python 3.10+. Pillow is required only for the `expand` command (pip install Pillow). Needs network access to the configured image API."
+examples_zh:
+  - "用 nano-banana-pro 画一张雨夜窗台的橘猫，4K、1:1"
+  - "把这张图扩成 4:5 竖版，原图比例保留"
+  - "帮我配置生图接口，然后切到另一套网关"
+examples_en:
+  - "Draw a cat on a rainy windowsill with nano-banana-pro at 4K, 1:1"
+  - "Outpaint this image to a 4:5 portrait, keeping the subject"
+  - "Configure an image API endpoint, then switch to another gateway"
 metadata:
   author: Lochou
-  version: "1.7.0"
+  version: "1.7.1"
   protocol_default: openai
 ---
 

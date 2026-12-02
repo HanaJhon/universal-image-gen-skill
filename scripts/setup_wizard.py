@@ -7,7 +7,7 @@ import getpass
 import json
 import sys
 
-from backends import get_backend
+from backend_registry import get_backend
 from common import load_config, config_path
 from config import DEFAULT_BASE, add_profile, public_view
 

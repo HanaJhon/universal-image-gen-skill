@@ -22,7 +22,7 @@ from pathlib import Path
 # Allow running from any cwd via absolute path.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from backends import get_backend, effective_protocol
+from backend_registry import get_backend, effective_protocol
 from common import (apply_config_file, config_path, detect_mime,
                     ext_for_mime, extract_config_file, load_config, sha256,
                     config_path as _config_path)

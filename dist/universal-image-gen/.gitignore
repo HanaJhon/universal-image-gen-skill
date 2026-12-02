@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+imagegen-output/
+profiles.json
+imagegen-config.json
+uig-config.json
+imagegen-share.txt
+.DS_Store

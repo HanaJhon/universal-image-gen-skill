@@ -20,7 +20,7 @@ from typing import Any
 
 import http_util
 from common import detect_mime
-from backends.base import BaseBackend, GeneratedImage
+from backend_base import BaseBackend, GeneratedImage
 
 DOMESTIC = "https://grsai.dakka.com.cn"
 GLOBAL = "https://grsaiapi.com"

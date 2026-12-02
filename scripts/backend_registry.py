@@ -1,8 +1,8 @@
-"""Protocol backends. Both speak a tiny common interface."""
-from .base import BaseBackend, GeneratedImage
-from .openai_gateway import OpenAIGatewayBackend
-from .gemini_native import GeminiNativeBackend
-from .grsai_native import GrsaiNativeBackend, is_grsai_url, is_nano_model
+"""Protocol backend registry. All backends live flat in scripts/."""
+from backend_base import BaseBackend, GeneratedImage  # noqa: F401
+from backend_openai_gateway import OpenAIGatewayBackend
+from backend_gemini_native import GeminiNativeBackend
+from backend_grsai_native import GrsaiNativeBackend, is_grsai_url, is_nano_model
 
 BACKENDS = {
     "openai": OpenAIGatewayBackend,

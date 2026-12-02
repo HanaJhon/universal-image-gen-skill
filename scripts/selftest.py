@@ -132,7 +132,7 @@ def main() -> int:
 
             # 2. add two profiles, model discovery, switching
             for proto, url in (("openai", base + "/v1"), ("gemini", base)):
-                from backends import get_backend
+                from backend_registry import get_backend
                 models = get_backend(proto).list_models({"base_url": url, "extra": {}}, "test-key")
                 assert models, f"{proto} 模型列表为空"
                 config_mod.add_profile("selftest-" + proto, proto, url, "test-key",
@@ -239,7 +239,7 @@ def main() -> int:
             # 3d. grsai gateway + nano-banana auto-routes to native protocol,
             # so the size params actually take effect (openai compat silently
             # ignores them and returns ~1024x1024).
-            from backends import effective_protocol
+            from backend_registry import effective_protocol
             grsai_profile = {
                 "protocol": "openai",
                 "base_url": "https://grsai.dakka.com.cn/v1",
@@ -255,7 +255,7 @@ def main() -> int:
 
             # 3e. exercise the grsai native backend end-to-end against the mock:
             # it must send imageSize/aspectRatio and preserve downloaded bytes.
-            from backends import get_backend
+            from backend_registry import get_backend
             grsai_backend = get_backend("grsai")
             mock_profile = {"base_url": base, "default_model": "nano-banana-pro", "extra": {}}
             MockHandler.requests.clear()

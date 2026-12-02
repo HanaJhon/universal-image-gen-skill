@@ -16,7 +16,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
-from backends import get_backend
+from backend_registry import get_backend
 from common import config_path, load_config
 from config import DEFAULT_BASE, add_profile, public_view, remove_profile, set_default_model, use_profile
 
