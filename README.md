@@ -1,6 +1,6 @@
 # universal-image-gen
 
-一个跨 Agent 的生图 Skill：**OpenAI 通用网关协议优先，Gemini 原生协议按需切换**，输出原图字节原样保留，并在对话窗口里给出可交互的预览与编辑台（裁剪、画笔局部重绘、扩图、下载原图）。
+一个跨 Agent 的生图 Skill：**OpenAI 通用网关协议优先，Gemini 原生协议按需切换**，输出原图字节原样保留，并在对话窗口里给出原图预览。
 
 基于开放的 [Agent Skills](https://agentskills.io/specification) `SKILL.md` 格式，一份目录可被 Claude Code、Codex CLI、Gemini CLI、WorkBuddy、Cursor、OpenClaw、Amp、DeepSeek Harness 等共用。
 
@@ -8,8 +8,8 @@
 
 - 双协议：OpenAI 兼容网关（默认）/ Gemini 原生 `generateContent`（仅用户指定时切换）
 - 原图不重编码：上游返回什么字节就落盘什么字节，报告里附 SHA-256
-- 对话内预览：PNG 原图 + 自包含 `studio.html` 编辑台，点开即可看原图、存原图
-- 主流快捷编辑：裁剪、画笔蒙版局部重绘、四边扩图，导出编辑请求给 Agent 续作
+- 对话内预览：PNG 原图 + `preview.md` Markdown 链接，点开即可查看、保存原图
+- 图生图/局部重绘：用 `--image` + `--mask` 交给后端处理（无内置编辑器）
 - 多配置：可建多个两种协议的配置，切换配置、切换配置内默认模型
 - 密钥安全：密钥不进聊天记录；Windows 用 DPAPI、其他平台优先用系统钥匙串
 - 零三方依赖：Python 3.10+ 标准库即可运行
@@ -69,7 +69,7 @@ Windows PowerShell 把 `~` 换成 `$env:USERPROFILE`（CMD 用 `%USERPROFILE%`�
 
 ## 各主流 Agent 使用方式
 
-所有 Agent 读的是**同一份 `SKILL.md`**，行为一致：默认走 OpenAI 通用网关，只有你说“用 Gemini 原生协议”才切换；生成后用该 Agent 支持的方式展示原图与编辑台。触发词写在 `description` 里，所以大多数情况下**直接用自然语言说需求即可**，不必记命令。
+所有 Agent 读的是**同一份 `SKILL.md`**，行为一致：默认走 OpenAI 通用网关，只有你说“用 Gemini 原生协议”才切换；生成后用该 Agent 支持的方式展示原图。触发词写在 `description` 里，所以大多数情况下**直接用自然语言说需求即可**，不必记命令。
 
 | Agent | 技能目录 | 手动触发 | 自动触发 |
 |---|---|---|---|
@@ -85,7 +85,7 @@ Windows PowerShell 把 `~` 换成 `$env:USERPROFILE`（CMD 用 `%USERPROFILE%`�
 
 ### WorkBuddy
 
-安装到 `~/.workbuddy/skills/universal-image-gen`。直接在对话里说“画一只雨夜窗台上的橘猫”即可；说“配置生图接口”会进入本机浏览器配置引导。生成完成后会把 `image.png` 和 `studio.html` 一起交给文件预览，`studio.html` 在右侧预览面板里可直接裁剪、涂蒙版、扩图、下载原图。
+安装到 `~/.workbuddy/skills/universal-image-gen`。直接在对话里说“画一只雨夜窗台上的橘猫”即可；说“配置生图接口”会进入本机浏览器配置引导。生成完成后会把 `image.png` 交给文件预览，点开即可浏览和保存原图。
 
 ### Claude Code
 
@@ -152,7 +152,7 @@ Harness 只扫描技能根目录一层，所以 `SKILL.md` 必须直接位于 `u
 - “用 Gemini 原生协议生成一张 16:9 的城市夜景” → 切到 Gemini 后端
 - “配置生图接口” → 打开本机浏览器配置引导
 - “切换生图配置” / “把默认模型改成 gpt-image-2.6-sunburst” → 管理配置
-- “把刚才那张图的左上角改成玻璃温室”（或把工作台导出的 `.uig-request.json` 拖进对话）→ 续作编辑
+- “把刚才那张图的左上角改成玻璃温室”（附上原图和蒙版）→ 用 `--image` + `--mask` 续作编辑
 
 配置文件位于用户目录（`~/.config/universal-image-gen/profiles.json`），所以**一次配置，所有 Agent 共用**，不必每个工具重复填密钥。
 
@@ -192,10 +192,12 @@ python scripts/imagegen.py generate --prompt "..." --out ./imagegen-output
 python scripts/imagegen.py generate --prompt "..." --protocol gemini --aspect 1:1
 ```
 
-从工作台导出的编辑请求续作：
+图生图 / 局部重绘（无内置编辑器，需提供原图与同尺寸蒙版）：
 
 ```bash
-python scripts/imagegen.py generate --request-file ./edit-request.uig-request.json --out ./out
+python scripts/imagegen.py generate \
+  --image ./source.png --mask ./mask.png \
+  --prompt "把白色区域改成玻璃温室" --out ./out
 ```
 
 配置管理：
@@ -218,7 +220,6 @@ python scripts/selftest.py
 | 文件 | 说明 |
 |---|---|
 | `image.png` | 原图，上游字节原样写入，未重编码 |
-| `studio.html` | 自包含预览与编辑台，内嵌原图 |
 | `preview.md` | Markdown 图片链接，供支持内联预览的 Agent 使用 |
 
 ## 文档

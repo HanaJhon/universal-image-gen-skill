@@ -1,17 +1,17 @@
 ---
 name: universal-image-gen
-description: "Generate and edit images through OpenAI-compatible gateways or Gemini native API, with untouched PNG output shown as an in-conversation preview plus an editing workbench (crop, inpainting brush, outpaint). Use whenever the user asks to 生图/画图/出图/生成图片/文生图/图生图/局部重绘/扩图/裁剪, mentions image generation models (gpt-image, nano-banana, gemini-image, DALL-E, flux), wants to switch image API endpoints or default models, or needs to configure image-generation API keys. Default protocol is the OpenAI-compatible gateway; switch to Gemini native only when the user explicitly asks for it."
+description: "Generate and edit images through OpenAI-compatible gateways or Gemini native API, with untouched original PNG output shown as an in-conversation preview. Use whenever the user asks to 生图/画图/出图/生成图片/文生图/图生图/局部重绘, mentions image generation models (gpt-image, nano-banana, gemini-image, DALL-E, flux), wants to switch image API endpoints or default models, or needs to configure image-generation API keys. Default protocol is the OpenAI-compatible gateway; switch to Gemini native only when the user explicitly asks for it."
 license: MIT
 compatibility: "Python 3.10+. No third-party packages required. Needs network access to the configured image API."
 metadata:
   author: Lochou
-  version: "1.0.0"
+  version: "1.1.0"
   protocol_default: openai
 ---
 
 # Universal Image Gen
 
-One skill, two protocols, original bytes preserved, preview and edits inside the conversation.
+One skill, two protocols, original bytes preserved, preview inside the conversation.
 
 `SKILL_DIR` below means the directory containing this `SKILL.md`. Some agents substitute `{baseDir}`; if yours does not, resolve the path yourself and use absolute paths in every command.
 
@@ -32,7 +32,7 @@ Keys are stored with Windows DPAPI or the OS keyring when available; the agent o
 | No profile configured | Go to **2. Configuration guidance** |
 | User says "用 Gemini 原生协议 / gemini native" | Use `--protocol gemini` (or a Gemini profile) |
 | Any other image request | Use the OpenAI-compatible gateway — this is the default |
-| User wants crop / inpaint / outpaint | Follow **5. Editing loop** |
+| User wants to edit an existing image | Follow **5. Editing an image** |
 | User wants to switch endpoint or default model | Follow **6. Profiles** |
 
 To check configuration without exposing anything:
@@ -81,11 +81,10 @@ Useful flags:
 - `--model MODEL` — one-off model override
 - `--size 1024x1024`, `--aspect 1:1` (Gemini), `--quality high`, `--n 2`
 - `--image path.png` — reference / source image, repeatable
-- `--mask mask.png` — inpaint; mask must be a PNG the same size as the source
-- `--request-file file.uig-request.json` — continue an edit exported from the workbench
+- `--mask mask.png` — inpaint; same size as the source (OpenAI: transparent area; Gemini: white area = repaint region)
 - `--out DIR` — output directory (default `./imagegen-output`)
 
-The script prints one JSON line last. It contains `ok`, `protocol`, `model`, `images[].path`, `sha256`, and `studio`. Use those paths; do not parse any other stdout line.
+The script prints one JSON line last. It contains `ok`, `protocol`, `model`, `images[].path`, `sha256`, and `preview_md`. Use those paths; do not parse any other stdout line.
 
 Timeouts: image generation can take minutes. Give the command at least 180 seconds (360 for large/high-quality images) and do not kill it early.
 
@@ -94,35 +93,32 @@ Timeouts: image generation can take minutes. Give the command at least 180 secon
 The output directory contains:
 
 - `image.png` — the **original upstream bytes**, written verbatim. No re-encode, no resize, no compression.
-- `studio.html` — a self-contained preview and editing workbench with the image embedded.
 - `preview.md` — a Markdown image link for agents that render Markdown previews.
 
 Display rules:
 
-- If a file-preview tool is available (for example `present_files`), present the PNG **and** `studio.html`. The PNG card lets the user open and save the original; the HTML opens the interactive workbench.
-- Otherwise, output the Markdown image link from `preview.md` and give the absolute path to `studio.html` so the user can open it.
+- If a file-preview tool is available (for example `present_files`), present the PNG so the user can open and save the original. `preview.md` is a fallback for agents that render Markdown images.
+- Otherwise, output the Markdown image link from `preview.md` and give the absolute path to the PNG.
 - Do not read the image back into context just to describe it. Report the path, model, and protocol briefly.
 
-## 5. Editing loop (crop / inpaint / outpaint)
+## 5. Editing an image
 
-`studio.html` provides the mainstream quick tools:
-
-- **裁剪** — drag a rectangle, export `crop.png`
-- **画笔蒙版** — paint the region to regenerate, export `mask-openai.png` (transparent = repaint) or `mask-gemini.png` (white = repaint)
-- **扩图** — set left/right/top/bottom padding, export `outpaint.png` plus its mask
-- **下载原图** — downloads the exact original bytes, never a re-encoded copy
-
-To continue an edit, the user exports `edit-request.uig-request.json` from the workbench and gives the agent its path:
+There is no built-in editor. When the user wants to change an existing image, ask for (or generate) a source image and a mask, then call the backend directly:
 
 ```bash
 python SKILL_DIR/scripts/imagegen.py generate \
-  --request-file /path/to/edit-request.uig-request.json \
+  --image /path/to/source.png \
+  --mask /path/to/mask.png \
+  --prompt "把白色区域改成玻璃温室，保留原有光影" \
   --out ./imagegen-output
 ```
 
-The script picks the correct mask convention for the active protocol automatically. The user's prompt is embedded in the request; `--prompt` overrides it.
+Mask conventions:
 
-If the user describes an edit in chat without a request file, use `--image` plus `--mask` and a clear prompt instead.
+- **OpenAI-compatible gateway**: transparent area of the mask is repainted; opaque area is preserved.
+- **Gemini native**: white area of a white-on-black mask is repainted (sent as an extra image plus a text instruction).
+
+The mask should match the source image's pixel dimensions. See [references/editing.md](references/editing.md) for details.
 
 ## 6. Profiles
 
@@ -155,4 +151,4 @@ The exact trigger syntax differs by agent (`/universal-image-gen` in Claude Code
 python SKILL_DIR/scripts/selftest.py
 ```
 
-It mocks both APIs and checks generation, byte fidelity, profile switching, and the editing loop. No real key or network needed.
+It mocks both APIs and checks generation, byte fidelity, profile switching, and CLI image editing. No real key or network needed.

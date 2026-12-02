@@ -3,8 +3,8 @@
 
 Examples:
   python imagegen.py generate --prompt "一只在雨夜窗台上的橘猫" --out ./out
+  python imagegen.py generate --prompt "把背景换成海边" --image ./source.png --mask ./mask.png
   python imagegen.py generate --prompt "..." --protocol gemini --aspect 1:1
-  python imagegen.py generate --request-file ./edit-request.uig-request.json
   python imagegen.py config list
   python imagegen.py setup
   python imagegen.py serve-config
@@ -12,7 +12,6 @@ Examples:
 from __future__ import annotations
 
 import argparse
-import base64
 import json
 import sys
 import time
@@ -26,7 +25,6 @@ from common import (config_path, detect_mime, ext_for_mime, load_config,
                     sha256, config_path as _config_path)
 from config import active_profile, public_view
 import secret_store
-import studio as studio_mod
 import config as config_mod
 import setup_wizard
 import config_server
@@ -56,19 +54,6 @@ def _resolve_profile(cfg: dict, profile_name: str | None, protocol: str | None) 
             return active
         return matches[0]
     return active_profile(cfg)
-
-
-def _decode_data_uri(uri: str) -> bytes:
-    if "," not in uri:
-        raise RuntimeError("编辑请求中的图片字段不是合法 data URI")
-    return base64.b64decode(uri.split(",", 1)[1])
-
-
-def _load_request(path: Path) -> dict:
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except Exception as exc:
-        raise RuntimeError(f"读取编辑请求失败：{exc}") from exc
 
 
 def _save_bytes(raw: bytes, out_dir: Path, stem: str, index: int, total: int) -> Path:
@@ -112,31 +97,6 @@ def cmd_generate(args: argparse.Namespace) -> int:
     mask: bytes | None = None
     mode = "generate"
 
-    if args.request_file:
-        req = _load_request(Path(args.request_file).expanduser().resolve())
-        prompt = prompt or req.get("prompt", "")
-        mode = req.get("mode", "generate")
-        if mode == "crop" and req.get("crop", {}).get("data"):
-            images = [_decode_data_uri(req["crop"]["data"])]
-        elif mode == "outpaint" and req.get("outpaint", {}).get("data"):
-            images = [_decode_data_uri(req["outpaint"]["data"])]
-            mask_field = "mask_gemini" if protocol == "gemini" else "mask_openai"
-            if req.get(mask_field, {}).get("data"):
-                mask = _decode_data_uri(req[mask_field]["data"])
-        elif mode == "inpaint":
-            src = Path(req.get("source", "") or "")
-            if str(src) != "." and src.is_file():
-                images = [src.read_bytes()]
-            mask_field = "mask_gemini" if protocol == "gemini" else "mask_openai"
-            if req.get(mask_field, {}).get("data"):
-                mask = _decode_data_uri(req[mask_field]["data"])
-            if not mask:
-                raise RuntimeError("编辑请求中没有蒙版数据")
-        else:
-            src = Path(req.get("source", "") or "")
-            if str(src) != "." and src.is_file():
-                images = [src.read_bytes()]
-
     for image_arg in args.image or []:
         p = Path(image_arg).expanduser().resolve()
         if not p.exists():
@@ -149,10 +109,10 @@ def cmd_generate(args: argparse.Namespace) -> int:
             raise RuntimeError(f"蒙版文件不存在：{mp}")
         mask = mp.read_bytes()
         if not images:
-            raise RuntimeError("使用蒙版时必须提供 --image 或 --request-file")
+            raise RuntimeError("使用蒙版时必须提供 --image")
 
     if not prompt:
-        raise RuntimeError("缺少提示词：请用 --prompt 提供，或在编辑请求中填写")
+        raise RuntimeError("缺少提示词：请用 --prompt 提供")
 
     started = time.time()
     if images or mask is not None:
@@ -170,14 +130,15 @@ def cmd_generate(args: argparse.Namespace) -> int:
     saved = [_save_bytes(r.data, out_dir, args.filename, i, len(results))
              for i, r in enumerate(results)]
 
-    studio_path = studio_mod.build_studio(
-        saved[0], out_dir / "studio.html",
-        profile=profile["name"], protocol=protocol,
-        model=profile.get("default_model", ""), prompt=prompt,
-        sha=sha256(saved[0].read_bytes()),
-    )
-    studio_mod.build_preview_md(saved[0], out_dir / "preview.md",
-                                studio_path=studio_path, prompt=prompt)
+    preview_lines = ["# 生图结果", ""]
+    for p in saved:
+        preview_lines.append(f"![生成图片]({p.name})")
+        preview_lines.append("")
+        preview_lines.append(f"- 原图：`{p}`")
+    if prompt:
+        preview_lines.append(f"- 提示词：{prompt}")
+    preview_path = out_dir / "preview.md"
+    preview_path.write_text("\n".join(preview_lines) + "\n", encoding="utf-8")
 
     report = {
         "ok": True,
@@ -194,8 +155,7 @@ def cmd_generate(args: argparse.Namespace) -> int:
             "bytes": p.stat().st_size,
             "sha256": sha256(p.read_bytes()),
         } for p in saved],
-        "studio": str(studio_path),
-        "preview_md": str(out_dir / "preview.md"),
+        "preview_md": str(preview_path),
     }
     print(json.dumps(report, ensure_ascii=False))
     return 0
@@ -209,7 +169,6 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--prompt", "-p", default="")
     g.add_argument("--image", action="append", help="参考图/待编辑图，可重复")
     g.add_argument("--mask", help="局部重绘蒙版 PNG（透明/白色为需重绘区域）")
-    g.add_argument("--request-file", help="工作台导出的编辑请求 JSON")
     g.add_argument("--profile", help="指定配置名")
     g.add_argument("--protocol", choices=["openai", "gemini"], help="只指定协议时自动选择对应配置")
     g.add_argument("--model", help="本次临时使用的模型")
@@ -226,11 +185,6 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("serve-config", help="启动本机浏览器配置台")
     s.add_argument("--port", type=int, default=8765)
     s.add_argument("--no-browser", action="store_true")
-
-    st = sub.add_parser("studio", help="为已有图片重建预览编辑台")
-    st.add_argument("image")
-    st.add_argument("--out", default="studio.html")
-    st.add_argument("--prompt", default="")
 
     # config subcommands use their own parser
     sub.add_parser("config", help="配置管理（后面接 list/use/model/remove…）")
@@ -250,12 +204,6 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.cmd == "generate":
         return cmd_generate(args)
-    if args.cmd == "studio":
-        p = Path(args.image).expanduser().resolve()
-        studio_mod.build_studio(p, Path(args.out), profile="-", protocol="-",
-                                model="-", prompt=args.prompt, sha=sha256(p.read_bytes()))
-        print(json.dumps({"ok": True, "studio": str(Path(args.out))}, ensure_ascii=False))
-        return 0
     parser.print_help()
     return 0
 

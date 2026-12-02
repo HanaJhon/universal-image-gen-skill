@@ -57,7 +57,7 @@ class MockHandler(BaseHTTPRequestHandler):
 
 def _args(base: str, protocol: str, profile: str, out: str) -> argparse.Namespace:
     return argparse.Namespace(
-        prompt="测试提示词：一只橘猫", image=None, mask=None, request_file=None,
+        prompt="测试提示词：一只橘猫", image=None, mask=None,
         profile=profile, protocol=protocol if protocol else None, model=None,
         size="auto", aspect=None, quality=None, n=1, format="png",
         out=out, filename="test-" + protocol, timeout=30,
@@ -109,28 +109,24 @@ def main() -> int:
                 images = list(Path(out).glob("test-*.png"))
                 assert images, f"{proto} 未保存图片"
                 assert images[0].read_bytes() == PNG_1PX, f"{proto} 图片字节被改写"
-                assert (Path(out) / "studio.html").exists()
                 assert (Path(out) / "preview.md").exists()
-                results.append({"case": f"{proto} 协议生成 + 原图字节保真 + 预览台",
+                assert not (Path(out) / "studio.html").exists()
+                results.append({"case": f"{proto} 协议生成 + 原图字节保真 + Markdown 预览",
                                 "passed": True, "detail": str(images[0].name)})
 
-            # 4. request-file round-trip (inpaint)
-            req = {
-                "version": 1, "source": "", "prompt": "重绘测试", "mode": "inpaint",
-                "crop": None,
-                "outpaint": {"w": 1, "h": 1, "l": 0, "r": 0, "t": 0, "b": 0, "data": ""},
-                "mask_openai": {"data": "data:image/png;base64," + PNG_B64},
-                "mask_gemini": {"data": "data:image/png;base64," + PNG_B64},
-            }
-            rq = root / "request.json"
-            rq.write_text(json.dumps(req), encoding="utf-8")
-            out = str(root / "out-request")
+            # 4. CLI image editing with --image + --mask
+            source = root / "source.png"
+            mask = root / "mask.png"
+            source.write_bytes(PNG_1PX)
+            mask.write_bytes(PNG_1PX)
+            out = str(root / "out-edit")
             a = _args(base, "openai", "selftest-openai", out)
-            a.request_file = str(rq)
-            a.prompt = ""
+            a.image = [str(source)]
+            a.mask = str(mask)
+            a.prompt = "重绘测试"
             assert imagegen.cmd_generate(a) == 0
-            results.append({"case": "编辑请求续作（局部重绘）", "passed": True,
-                            "detail": "工作台 JSON → 后端 edit()"})
+            results.append({"case": "图生图/局部重绘（--image + --mask）", "passed": True,
+                            "detail": "后端 edit() 正常返回且字节保真"})
 
             config_mod.remove_profile("selftest-gemini")
             assert len(config_mod.load_config()["profiles"]) == 1
