@@ -15,11 +15,15 @@ from pathlib import Path
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
 CONFIG_VERSION = 1
+# Where the store currently loaded from actually lives. Kept in memory only, so
+# a read-only portable file keeps being read from its real path instead of
+# being silently "adopted" into the default location.
+STORE_KEY = "_store_path"
 
 
 def config_path() -> Path:
     """Resolve the profile store. Override with UNIVERSAL_IMAGE_GEN_CONFIG."""
-    env = os.environ.get("UNIVERSAL_IMAGE_GEN_CONFIG")
+    env = os.environ.get("UNIVERSAL_IMAGE_GEN_CONFIG") or os.environ.get("UIG_CONFIG_FILE")
     if env:
         return Path(env).expanduser()
     xdg = os.environ.get("XDG_CONFIG_HOME")
@@ -33,27 +37,105 @@ def empty_config() -> dict:
 
 def load_config() -> dict:
     path = config_path()
+    source = "file"
+    if not path.exists():
+        # Hosted agents: the user cannot edit skill files or the home directory,
+        # but can drop a config file into the chat. Accept it as the store.
+        try:
+            import portable
+            found = portable.find()
+        except ImportError:  # pragma: no cover - portable.py ships with the skill
+            found = None
+        if found is not None:
+            path, source = found, "portable"
     if not path.exists():
         return empty_config()
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         raise RuntimeError(f"配置文件读取失败：{path} ({exc})") from exc
+    if not isinstance(data.get("profiles"), dict):
+        # Hand-written / uploaded file: a single flat profile or a list.
+        source = "portable"
+        import portable as _portable
+        data = _portable.normalise(data, path)
     data.setdefault("version", CONFIG_VERSION)
     data.setdefault("profiles", {})
     data.setdefault("active_profile", None)
+    for profile in data["profiles"].values():
+        profile.setdefault("source", source)
+    data[STORE_KEY] = str(path)
     return data
 
 
-def save_config(cfg: dict) -> Path:
-    path = config_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+def save_config(cfg: dict, soft: bool = False) -> Path | None:
+    """Persist the store back to wherever it was read from.
+
+    ``soft`` turns an unwritable location (read-only upload mount, sandboxed
+    home) into a no-op instead of an error, for code paths that only update
+    ``active_profile`` and can safely work in memory.
+    """
+    target = cfg.get(STORE_KEY)
+    path = Path(target) if target else config_path()
+    payload = {k: v for k, v in cfg.items() if k != STORE_KEY}
     try:
-        os.chmod(path, 0o600)
-    except OSError:
-        pass  # Windows ignores POSIX mode; keys are DPAPI-encrypted there.
-    return path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(payload, ensure_ascii=False, indent=2),
+                        encoding="utf-8")
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass  # Windows ignores POSIX mode; keys are DPAPI-encrypted there.
+        return path
+    except OSError as exc:
+        if soft:
+            return None
+        raise RuntimeError(
+            f"配置写入失败：{path}（{exc}）。当前环境可能是只读的。\n"
+            "可改用：\n"
+            "  1. 把便携配置放到可写目录并指定：--config-file /writable/imagegen-config.json\n"
+            "  2. 只用环境变量 UIG_API_KEY / UIG_BASE_URL / UIG_PROTOCOL / UIG_MODEL（不落盘）\n"
+            "  3. 只读地使用已有配置：generate --profile <名字>，不要执行 config use/model") \
+            from exc
+
+
+def extract_config_file(argv: list[str]) -> tuple[str | None, list[str]]:
+    """Pull `--config-file PATH` out of argv before argparse sees it.
+
+    Accepted by every subcommand (generate / expand / config / serve-config),
+    which is how a read-only or sandboxed agent points the skill at a config
+    file the user dropped into the chat.
+    """
+    rest: list[str] = []
+    path: str | None = None
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+        if arg == "--config-file":
+            if i + 1 >= len(argv):
+                raise ValueError("--config-file 缺少路径参数")
+            path = argv[i + 1]
+            i += 2
+            continue
+        if arg.startswith("--config-file="):
+            path = arg.split("=", 1)[1]
+            i += 1
+            continue
+        rest.append(arg)
+        i += 1
+    return path, rest
+
+
+def apply_config_file(path: str | None) -> Path | None:
+    """Point the process at an explicit store file, writable or not."""
+    if not path:
+        return None
+    resolved = Path(path).expanduser().resolve()
+    os.environ["UNIVERSAL_IMAGE_GEN_CONFIG"] = str(resolved)
+    # Also recorded as the explicit portable path so auto-discovery cannot
+    # substitute a different file when this one is missing.
+    os.environ["UIG_CONFIG_FILE"] = str(resolved)
+    return resolved
 
 
 def mask_secret(value: str | None) -> str:

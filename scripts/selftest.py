@@ -396,6 +396,67 @@ def main() -> int:
                 os.environ.pop(var, None)
             results.append({"case": "环境变量兜底（在线 Agent，不覆盖已保存配置）",
                             "passed": True, "detail": "--profile env / UIG_API_KEY"})
+
+            # 13. portable config file: for hosted agents where the user cannot
+            # edit any file inside the skill and cannot set env vars either.
+            import portable
+            from common import extract_config_file, save_config
+            pdir = root / "uploaded"
+            pdir.mkdir()
+            pfile = pdir / "imagegen-config.json"
+            pfile.write_text(json.dumps({
+                "api_key": "sk-portable-selftest-987654",
+                "protocol": "openai",
+                "base_url": base + "/v1",
+                "model": "gpt-image-2.5-sunburst",
+            }, ensure_ascii=False), encoding="utf-8")
+
+            os.environ["UNIVERSAL_IMAGE_GEN_CONFIG"] = str(root / "missing" / "profiles.json")
+            os.environ["UIG_CONFIG_DIRS"] = str(pdir)
+            assert portable.find() == pfile, "便携配置未被自动发现"
+            pcfg = config_mod.load_config()
+            assert len(pcfg["profiles"]) == 1
+            portable_profile = pcfg["profiles"][pcfg["active_profile"]]
+            assert portable_profile["source"] == "portable"
+            assert secret_store.get_secret(portable_profile) == "sk-portable-selftest-987654"
+            picked = imagegen._pick_profile(
+                pcfg, argparse.Namespace(profile=None, protocol=None))
+            assert picked["name"] == portable_profile["name"]
+
+            pout = str(root / "out-portable")
+            assert imagegen.cmd_generate(_args(base, "", "", pout)) == 0
+            assert list(Path(pout).glob("test-*.png")), "便携配置未真正出图"
+
+            # --config-file is accepted by every subcommand (stripped pre-argparse)
+            arg_path, rest = extract_config_file(
+                ["generate", "--config-file", str(pfile), "-p", "x"])
+            assert arg_path == str(pfile) and rest == ["generate", "-p", "x"]
+            # A read-only store must not crash on an implicit active-profile write.
+            ro = config_mod.load_config()
+            ro["active_profile"] = None
+            save_config(ro, soft=True)
+            assert config_mod.active_profile(ro)["name"] == portable_profile["name"]
+            results.append({"case": "便携配置文件（只读在线 Agent）",
+                            "passed": True,
+                            "detail": "自动发现 + --config-file + 只读状态可出图"})
+
+            # 14. export carries the key into a file, never into stdout.
+            os.environ["UNIVERSAL_IMAGE_GEN_CONFIG"] = str(root / "profiles.json")
+            exported = root / "exported-config.json"
+            buf2 = io.StringIO()
+            with contextlib.redirect_stdout(buf2):
+                config_mod._cli(["export", "--out", str(exported), "--with-key"])
+            summary = json.loads(buf2.getvalue())
+            assert "sk-" not in buf2.getvalue(), "导出结果把密钥打印到了标准输出"
+            assert summary["contains_keys"] and Path(summary["path"]).exists()
+            dumped = json.loads(exported.read_text(encoding="utf-8"))
+            assert any(p.get("api_key") == "test-key"
+                       for p in dumped["profiles"].values()), dumped
+            results.append({"case": "导出便携配置（密钥只落盘、不回显）",
+                            "passed": True,
+                            "detail": f"{len(summary['profiles'])} 个配置"})
+
+            os.environ.pop("UIG_CONFIG_DIRS", None)
         finally:
             server.shutdown()
             server.server_close()

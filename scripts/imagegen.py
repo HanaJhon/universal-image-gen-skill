@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -22,13 +23,15 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from backends import get_backend, effective_protocol
-from common import (config_path, detect_mime, ext_for_mime, load_config,
-                    sha256, config_path as _config_path)
+from common import (apply_config_file, config_path, detect_mime,
+                    ext_for_mime, extract_config_file, load_config, sha256,
+                    config_path as _config_path)
 from config import active_profile, public_view
 import presets
 import secret_store
 import config as config_mod
 import env_profile as env_profile_mod
+import portable as portable_mod
 import setup_wizard
 import config_server
 import outpaint
@@ -38,15 +41,20 @@ def _need_setup() -> dict:
     return {
         "ok": False,
         "needs_setup": True,
-        "error": "尚未配置生图接口。三种配置方式任选一种：\n"
-                 "  1. 本机浏览器配置台（推荐）：python scripts/imagegen.py serve-config\n"
-                 "  2. 终端隐藏输入向导：python scripts/setup_wizard.py\n"
-                 "  3. 无法运行本机程序的在线 Agent：设置环境变量 "
-                 "UIG_API_KEY / UIG_BASE_URL / UIG_PROTOCOL / UIG_MODEL",
+        "error": "尚未配置生图接口。按运行环境选一种：\n"
+                 "  A. 本机可开浏览器：python scripts/imagegen.py serve-config\n"
+                 "  B. 本机有终端：python scripts/setup_wizard.py\n"
+                 "  C. 平台能设密钥/环境变量：UIG_API_KEY / UIG_BASE_URL / "
+                 "UIG_PROTOCOL / UIG_MODEL\n"
+                 "  D. 在线 Agent 不能改文件也不能设变量：让用户把 imagegen-config.json "
+                 "上传到对话，然后加 --config-file <上传路径>\n"
+                 "     （也可直接用 python scripts/imagegen.py config export --with-key "
+                 "--out imagegen-config.json 在本地生成后再上传）",
         "env_fallback": {
             "variables": ["UIG_API_KEY", "UIG_BASE_URL", "UIG_PROTOCOL", "UIG_MODEL"],
             "current": env_profile_mod.describe(),
         },
+        "portable_file": portable_mod.status(),
         "config_path": str(config_path()),
     }
 
@@ -297,7 +305,11 @@ def _image_dims(raw: bytes) -> tuple[int, int] | None:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="imagegen", description="通用生图技能（OpenAI 网关 / Gemini 原生）")
+    parser = argparse.ArgumentParser(
+        prog="imagegen", description="通用生图技能（OpenAI 网关 / Gemini 原生）",
+        epilog="通用选项：--config-file PATH 指定配置文件（只读/沙箱环境的在线 Agent 用它"
+               "读取用户上传的 imagegen-config.json），可放在任意子命令之后。",
+    )
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     g = sub.add_parser("generate", help="生成或编辑图片")
@@ -350,6 +362,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
+    # --config-file works for every subcommand, including `config` and
+    # `serve-config`, so it is pulled out before argparse/dispatch.
+    config_file, argv = extract_config_file(argv)
+    apply_config_file(config_file)
+
     if argv and argv[0] == "config":
         return config_mod._cli(argv[1:])
     if argv and argv[0] == "setup":

@@ -2,4 +2,6 @@ __pycache__/
 *.pyc
 imagegen-output/
 profiles.json
+imagegen-config.json
+uig-config.json
 .DS_Store

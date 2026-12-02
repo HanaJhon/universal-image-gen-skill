@@ -95,6 +95,15 @@ CMD 中用 `%USERPROFILE%` 代替 `$env:USERPROFILE`。
 
 DSH 只扫描一层目录，**不支持** `skills/分类/名字/SKILL.md` 这种嵌套结构。本仓库根目录直接包含 `SKILL.md`，放进 `.dsh/skills/universal-image-gen` 或 `.agents/skills/universal-image-gen` 即可被识别。同名 skill 按目录优先级生效：项目 `.dsh/skills` > 项目 `.agents/skills` > `~/.dsh/skills` > `~/.agents/skills`。
 
+## 云端 / 网页版 Agent（无法访问本机文件）
+
+这类环境不需要改技能内部文件，配置按平台能力二选一：
+
+- 平台能设密钥/环境变量：填 `UIG_API_KEY`、`UIG_BASE_URL`、`UIG_PROTOCOL`、`UIG_MODEL`。
+- 平台只能上传附件：在本地执行 `python scripts/imagegen.py config export --with-key --out imagegen-config.json`，把生成的文件上传进对话，之后每条命令加 `--config-file <文件路径>`。
+
+两者都不支持的环境（既不能设变量，也不能传文件）无法运行本技能。详见 [configuration.md](configuration.md) 的 “Hosted / web agents”。
+
 ## 安装后验证
 
 重启 Agent，让它重新扫描 skills 目录，然后：

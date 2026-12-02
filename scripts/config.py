@@ -4,9 +4,11 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from pathlib import Path
 
-from common import (config_path, empty_config, load_config, mask_secret,
-                    now_iso, profile_key_summary, save_config)
+from common import (apply_config_file, config_path, empty_config,
+                    extract_config_file, load_config, mask_secret, now_iso,
+                    profile_key_summary, save_config)
 import secret_store
 
 DEFAULT_BASE = {
@@ -67,7 +69,8 @@ def active_profile(cfg: dict | None = None) -> dict:
             )
         name = sorted(cfg["profiles"])[0]
         cfg["active_profile"] = name
-        save_config(cfg)
+        # A read-only portable store must still work: keep the choice in memory.
+        save_config(cfg, soft=True)
     return cfg["profiles"][name]
 
 
@@ -108,10 +111,121 @@ def public_view(profile: dict) -> dict:
         "default_model": profile.get("default_model"),
         "key": profile_key_summary(profile),
         "models": len(profile.get("models") or []),
+        "source": profile.get("source", "file"),
     }
 
 
+def export_portable(out: str, names: list[str] | None = None,
+                    with_key: bool = False) -> dict:
+    """Write a self-contained config file meant to be carried between machines.
+
+    With ``--with-key`` the plaintext key lands in the file and *nowhere else*:
+    the returned summary never contains it, so exporting from a local agent and
+    uploading the file into a hosted chat never puts the key in a transcript.
+    """
+    from pathlib import Path
+    cfg = load_config()
+    selected = names or list(cfg["profiles"])
+    missing = [n for n in selected if n not in cfg["profiles"]]
+    if missing:
+        raise ValueError(f"找不到配置：{', '.join(missing)}")
+    if not selected:
+        raise ValueError("当前没有任何配置可导出，请先完成配置")
+
+    profiles: dict[str, dict] = {}
+    keys_included = 0
+    for name in selected:
+        p = cfg["profiles"][name]
+        item = {
+            "name": p.get("name") or name,
+            "protocol": p.get("protocol"),
+            "base_url": p.get("base_url"),
+            "default_model": p.get("default_model"),
+            "models": p.get("models") or [],
+            "extra": p.get("extra") or {},
+        }
+        if with_key:
+            key = secret_store.get_secret(p)
+            if key:
+                item["api_key"] = key
+                keys_included += 1
+        profiles[name] = item
+
+    payload = {
+        "version": 1,
+        "active_profile": cfg.get("active_profile") if cfg.get("active_profile") in profiles
+                          else selected[0],
+        "profiles": profiles,
+    }
+    target = Path(out).expanduser().resolve()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(payload, ensure_ascii=False, indent=2),
+                      encoding="utf-8")
+    try:
+        target.chmod(0o600)
+    except OSError:
+        pass
+    return {
+        "ok": True,
+        "path": str(target),
+        "profiles": list(profiles),
+        "contains_keys": keys_included > 0,
+        "keys_included": keys_included,
+        "usage": f"python <skill>/scripts/imagegen.py config list --config-file {target}",
+        "note": "文件里含明文密钥，仅用于上传到你信任的会话；不要提交到代码仓库。"
+                if keys_included else "未包含密钥，仍需设置 UIG_API_KEY 环境变量才能出图。",
+    }
+
+
+def import_portable(path: str) -> dict:
+    """Merge a portable file into the local store (keys become encrypted)."""
+    import portable
+    data = portable.load(path)
+    cfg = load_config()
+    added, renamed = [], []
+    for name, item in data["profiles"].items():
+        final = name
+        if final in cfg["profiles"]:
+            i = 2
+            while f"{name}-{i}" in cfg["profiles"]:
+                i += 1
+            final = f"{name}-{i}"
+            renamed.append({"from": name, "to": final})
+        key = secret_store_ref_key(item)
+        profile = {
+            "name": final,
+            "protocol": item["protocol"],
+            "base_url": item["base_url"],
+            "default_model": item["default_model"],
+            "models": item.get("models") or [],
+            "secret": secret_store.put_secret(final, key) if key else item["secret"],
+            "created_at": now_iso(),
+            "extra": item.get("extra") or {},
+        }
+        cfg["profiles"][final] = profile
+        added.append(final)
+    if not cfg.get("active_profile") or cfg["active_profile"] not in cfg["profiles"]:
+        cfg["active_profile"] = added[0]
+    save_config(cfg)
+    return {"ok": True, "imported": added, "renamed": renamed,
+            "active_profile": cfg["active_profile"],
+            "config_path": str(config_path())}
+
+
+def secret_store_ref_key(profile: dict) -> str | None:
+    ref = profile.get("secret") or {}
+    if ref.get("kind") == "plain":
+        return ref.get("value")
+    if ref.get("kind") == "env":
+        return None
+    return secret_store.get_secret(profile)
+
+
 def _cli(argv: list[str] | None = None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    config_file, argv = extract_config_file(argv)
+    apply_config_file(config_file)
+
     parser = argparse.ArgumentParser(prog="imagegen config")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
@@ -137,6 +251,15 @@ def _cli(argv: list[str] | None = None) -> int:
     p_rm.add_argument("name")
     sub.add_parser("env", help="查看环境变量配置状态（无法运行本机程序的在线 Agent）")
 
+    p_exp = sub.add_parser("export", help="导出可上传的便携配置（在线 Agent 无法编辑文件时用）")
+    p_exp.add_argument("--out", default="imagegen-config.json", help="导出路径")
+    p_exp.add_argument("--profile", action="append", help="只导出指定配置，可重复")
+    p_exp.add_argument("--with-key", action="store_true",
+                       help="把密钥写入文件（只写磁盘，不会打印到对话里）")
+
+    p_imp = sub.add_parser("import", help="导入便携配置（密钥会重新加密存储）")
+    p_imp.add_argument("file")
+
     args = parser.parse_args(argv)
 
     if args.cmd == "add":
@@ -153,12 +276,17 @@ def _cli(argv: list[str] | None = None) -> int:
         print(json.dumps({"ok": True, "profile": public_view(p)}, ensure_ascii=False))
     elif args.cmd == "list":
         cfg = load_config()
+        store = cfg.get("_store_path") or str(config_path())
+        sources = {p.get("source") for p in cfg["profiles"].values()}
         print(json.dumps({
             "ok": True,
-            "config_path": str(config_path()),
+            "config_path": store,
+            "config_source": "portable" if "portable" in sources else "file",
             "active_profile": cfg.get("active_profile"),
             "profiles": [public_view(p) for p in cfg["profiles"].values()],
         }, ensure_ascii=False, indent=2))
+        if not cfg["profiles"] and not Path(store).exists():
+            print(json.dumps({"warning": f"配置文件不存在：{store}"}, ensure_ascii=False))
     elif args.cmd == "use":
         p = use_profile(args.name)
         print(json.dumps({"ok": True, "active_profile": p["name"]}, ensure_ascii=False))
@@ -181,6 +309,11 @@ def _cli(argv: list[str] | None = None) -> int:
         import env_profile
         print(json.dumps({"ok": True, **env_profile.describe()},
                          ensure_ascii=False, indent=2))
+    elif args.cmd == "export":
+        print(json.dumps(export_portable(args.out, args.profile, args.with_key),
+                         ensure_ascii=False, indent=2))
+    elif args.cmd == "import":
+        print(json.dumps(import_portable(args.file), ensure_ascii=False, indent=2))
     return 0
 
 

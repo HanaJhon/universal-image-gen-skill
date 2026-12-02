@@ -4,6 +4,8 @@
 
 Default: `~/.config/universal-image-gen/profiles.json` (Windows: under the user home directory). Override with `UNIVERSAL_IMAGE_GEN_CONFIG`.
 
+Lookup order for the store: `--config-file PATH` > `UNIVERSAL_IMAGE_GEN_CONFIG` / `UIG_CONFIG_FILE` > the default path > an auto-discovered portable file (only when the default path does not exist — see **Route 2** below).
+
 ```json
 {
   "version": 1,
@@ -56,7 +58,17 @@ Exiting the console **does not** affect saved configuration. The server is a sta
 
 Most hosted chat agents (web UIs and vendor sandboxes) cannot use either interactive path: there is no TTY for `setup_wizard.py`, and a server bound to `127.0.0.1` inside the vendor's sandbox is not reachable from the user's browser. Do not attempt `serve-config` there.
 
-Use environment variables instead — usually the platform's "secrets" or "environment" settings, so the key still never enters the chat:
+Pick by what the platform actually allows:
+
+| Platform capability | Route | Key in transcript? |
+|---|---|---|
+| Secret / environment-variable settings | `UIG_*` env vars | no |
+| Attachment upload, no env settings | portable config file + `--config-file` | no (key stays in the uploaded file) |
+| Neither | unusable — use a local CLI agent | — |
+
+### Route 1 — environment variables
+
+Usually the platform's "secrets" or "environment" settings, so the key still never enters the chat:
 
 | Variable | Required | Meaning |
 |---|---|---|
@@ -71,6 +83,61 @@ Behaviour:
 - Saved profiles always win. Env vars are only used when nothing is saved, or when the user passes `--profile env`.
 - An env profile is in-memory only: nothing is written to disk, and generated results report `"profile_source": "env"`.
 - `config env` prints the current env status with the key masked. `generate` on an unconfigured setup returns `env_fallback.current` so the agent can tell the user exactly which variable is missing.
+
+### Route 2 — portable config file
+
+For sandboxes where the user can upload a file but cannot change env vars or edit anything inside the skill. The skill reads the file, so no file editing is required on the user's side.
+
+**Producing the file** (on a machine that is already configured):
+
+```bash
+python scripts/imagegen.py config export --with-key --out imagegen-config.json
+```
+
+The key is written to the file only. The printed summary contains `path`, `profiles`, `contains_keys`, and `usage` — never the key — so running this inside a chat does not expose it.
+
+**Shape.** Either the full exported store, or a single flat profile:
+
+```json
+{
+  "api_key": "sk-...",           // or "key_env": "MY_KEY" to reference a variable
+  "base_url": "https://api.openai.com/v1",
+  "protocol": "openai",
+  "model": "nano-banana-pro"
+}
+```
+
+`profiles` may be an object (named profiles) or an array. Field aliases accepted: `key`/`token` for `api_key`, `base` for `base_url`, `model` for `default_model`.
+
+**Using it.**
+
+```bash
+python scripts/imagegen.py generate --prompt "..." --config-file /mnt/data/imagegen-config.json
+python scripts/imagegen.py config list --config-file /mnt/data/imagegen-config.json
+```
+
+- `--config-file` is accepted by every subcommand; it is stripped before argument parsing, so it can go before or after the subcommand.
+- Equivalent environment variable: `UIG_CONFIG_FILE`.
+- **Auto-discovery** applies when the default store does not exist: the skill looks for `imagegen-config.json`, `uig-config.json`, or `universal-image-gen.json` in `UIG_CONFIG_DIRS`, `UIG_UPLOAD_DIR`, the working directory, `/mnt/data`, `/mnt/user-data/uploads`, `/home/oai/share`, `/content`, `/tmp/uploads`, `~/Downloads`, `~/Desktop`, `~/Documents`, and the skill directory itself. Nothing is created or modified by discovery.
+- Discovery / explicit use is read-only: it never overwrites `profiles.json`. Reports show `"profile_source": "portable"` and `config list` shows `"config_source": "portable"`.
+
+### Read-only stores
+
+Upload mounts are usually read-only. Reading a profile, generating, editing, and expanding all work. Commands that persist state (`config use`, `config model`, `config add`, `config remove`) either write back to the portable file when it is writable, or fail with guidance:
+
+1. copy the file to a writable path and pass `--config-file /writable/imagegen-config.json`;
+2. use env vars instead (nothing is persisted);
+3. stay read-only and use `--profile NAME` / `--model MODEL` for one-off overrides, which never write.
+
+`active_profile` resolution falls back in memory when the store is unwritable, so a config without `active_profile` still works.
+
+### Merging back
+
+```bash
+python scripts/imagegen.py config import imagegen-config.json
+```
+
+Profiles are merged into the local store, duplicate names get a `-2`/`-3` suffix, and plaintext keys are re-encrypted with DPAPI / the OS keyring.
 
 Note that a hosted agent also needs a filesystem to receive `image.png`. If the platform cannot run Python or return files, the skill cannot work there at all — use a local CLI agent instead.
 
