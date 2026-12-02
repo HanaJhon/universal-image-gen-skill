@@ -133,6 +133,21 @@ The JSON report includes a `layout` object with the chosen `size`, `aspect`,
 `resolution`, `model_preset`, `style`, `source`, `reference_size`, and any
 fallback `notes`.
 
+### Outpaint canvas size
+
+The `expand` command uses this same table to compute an official-size canvas:
+
+- pixel-style models: `_snap_openai_size(ratio, preset, tier)` — the largest
+  16-aligned size within the model's official edge / pixel limits.
+- tier-style models: long edge from the K convention (`4K = 4096`, `2K = 2048`,
+  `1K = 1024`), short edge derived from the official ratio and aligned to 16 px.
+  Examples: 1:1 4K = `4096x4096`, 16:9 4K = `4096x2304`.
+
+If the source image exceeds the canvas, it is scaled down proportionally so the
+scaled source plus the reserved `--pad` band still fits. The exact geometry is
+reported in the JSON `outpaint` object. See [editing.md](editing.md) for the
+full algorithm and worked examples.
+
 ## Gateway quirk: grsai + nano-banana
 
 grsai's OpenAI-compatible `/v1/images/generations` endpoint **silently ignores**

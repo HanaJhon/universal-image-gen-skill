@@ -10,6 +10,7 @@
 - 原图不重编码：上游返回什么字节就落盘什么字节，报告里附 SHA-256
 - 对话内预览：PNG 原图 + `preview.md` Markdown 链接，点开即可查看、保存原图
 - 图生图/局部重绘：用 `--image` + `--mask` 交给后端处理（无内置编辑器）
+- 扩图（outpaint）：`expand` 命令按模型官方尺寸出画布；**原图超过官方尺寸时先等比缩小**，留出扩图边距后再扩展
 - 官方尺寸预设：按所选模型名（而非协议）自动匹配分辨率与比例；无要求时默认 1:1 + 4K，有参考图时按参考图比例就近匹配
 - grsai 网关自适应：grsai + nano-banana 自动改走原生任务接口，4K 真正生效（兼容接口会静默降到 1K）
 - 多配置：可建多个两种协议的配置，切换配置、切换配置内默认模型
@@ -156,6 +157,7 @@ Harness 只扫描技能根目录一层，所以 `SKILL.md` 必须直接位于 `u
 - “配置生图接口” → 打开本机浏览器配置引导
 - “切换生图配置” / “把默认模型改成 gpt-image-2.6-sunburst” → 管理配置
 - “把刚才那张图的左上角改成玻璃温室”（附上原图和蒙版）→ 用 `--image` + `--mask` 续作编辑
+- “把这张图扩成 16:9 的 4K”（附上原图）→ 用 `expand`，原图过大时自动先缩小再扩图
 
 配置文件位于用户目录（`~/.config/universal-image-gen/profiles.json`），所以**一次配置，所有 Agent 共用**，不必每个工具重复填密钥。
 
@@ -217,6 +219,22 @@ python scripts/imagegen.py generate \
   --prompt "把白色区域改成玻璃温室" --out ./out
 ```
 
+扩图（outpaint，按模型官方尺寸出画布）：
+
+```bash
+python scripts/imagegen.py expand \
+  --image ./source.png --aspect 16:9 --size 4K --pad 0.15 \
+  --prompt "向四周自然扩展场景" --out ./out
+```
+
+- 输出画布取所选模型的官方尺寸（如 nano-banana-pro 16:9 + 4K = `4096x2304`）。
+- **原图超过官方画布时先等比缩小**：例如 `4096x4096` 原图扩成 16:9，会先缩到约 `1614x1614` 居中放入 `4096x2304` 画布，再扩展四周。
+- 原图未超过官方画布时保持原尺寸置中，不放大、不缩小。
+- `--pad` 是每边扩图边距占画布的比例（默认 `0.15` = 15%，范围 0~0.5）。
+- 蒙版按协议自动生成：OpenAI 透明区=重绘，Gemini/grsai 白色区=重绘。
+- 报告的 `outpaint` 字段含 `original_size` / `canvas_size` / `placed_size` / `scale` / `downscaled` 等，可核对实际几何。
+- 仅 `expand` 命令需要 Pillow：`pip install Pillow`。
+
 配置管理：
 
 ```bash
@@ -244,7 +262,7 @@ python scripts/selftest.py
 - [SKILL.md](SKILL.md) — Agent 行为指令
 - [references/protocols.md](references/protocols.md) — 两种协议细节
 - [references/configuration.md](references/configuration.md) — 配置与密钥存储
-- [references/editing.md](references/editing.md) — 编辑与蒙版约定
+- [references/editing.md](references/editing.md) — 编辑、蒙版约定与扩图几何规则
 - [references/model-presets.md](references/model-presets.md) — GPT / Nano Banana 官方尺寸、比例、分辨率数据
 - [references/installation.md](references/installation.md) — 各主流 Agent 便捷安装命令
 

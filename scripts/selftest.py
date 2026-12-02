@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import io
 import json
 import os
 import struct
@@ -22,6 +23,13 @@ PNG_1PX = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg=="
 )
 PNG_B64 = base64.b64encode(PNG_1PX).decode("ascii")
+
+
+def png_dims(data: bytes) -> tuple[int, int]:
+    """Read PNG width/height from the IHDR chunk."""
+    if data[:8] != b"\x89PNG\r\n\x1a\n" or len(data) < 24:
+        raise RuntimeError("不是合法 PNG")
+    return struct.unpack(">II", data[16:24])
 
 
 def png_with_dims(width: int, height: int) -> bytes:
@@ -275,6 +283,49 @@ def main() -> int:
             assert imagegen.cmd_generate(a) == 0
             results.append({"case": "图生图/局部重绘（--image + --mask）", "passed": True,
                             "detail": "后端 edit() 正常返回且字节保真"})
+
+            # 5. expand (outpaint): official-size canvas, oversized source downscaled.
+            import outpaint
+            from PIL import Image as PILImage
+            big = io.BytesIO()
+            PILImage.new("RGB", (4096, 4096), (200, 100, 50)).save(big, "PNG")
+            big_path = root / "big-source.png"
+            big_path.write_bytes(big.getvalue())
+            a = _args(base, "gemini", "selftest-gemini", str(root / "out-expand"))
+            a.image = str(big_path)
+            a.aspect = "16:9"
+            a.size = "4K"
+            a.pad = "0.15"
+            a.prompt = "向四周扩展"
+            MockHandler.requests.clear()
+            assert imagegen.cmd_expand(a) == 0
+            expand_reports = [b for p, b in MockHandler.requests if "generateContent" in p]
+            assert expand_reports, "扩图未调用后端"
+            # The canvas/mask sent upstream must be the official 4K 16:9 size.
+            parts = expand_reports[0]["contents"][0]["parts"]
+            inline = [p["inlineData"]["data"] for p in parts if "inlineData" in p]
+            assert len(inline) == 2, "扩图应发送画布 + 蒙版两张图"
+            canvas_dims = png_dims(base64.b64decode(inline[0]))
+            mask_dims = png_dims(base64.b64decode(inline[1]))
+            assert canvas_dims == (4096, 2304), canvas_dims
+            assert mask_dims == (4096, 2304), mask_dims
+            gc = expand_reports[0]["generationConfig"]["imageConfig"]
+            assert gc == {"aspectRatio": "16:9", "imageSize": "4K"}, gc
+            results.append({"case": "扩图：超大原图缩小到官方画布 + Gemini 蒙版",
+                            "passed": True, "detail": "4096x4096 原图 → 4096x2304 画布，蒙版白色=重绘"})
+
+            # OpenAI protocol uses a transparent mask for the padded band.
+            a2 = _args(base, "openai", "selftest-openai", str(root / "out-expand-oa"))
+            a2.image = str(big_path)
+            a2.aspect = "16:9"
+            a2.pad = 0.15
+            a2.prompt = "扩展"
+            MockHandler.requests.clear()
+            assert imagegen.cmd_expand(a2) == 0
+            oa_posts = [b for p, b in MockHandler.requests if p.endswith("/images/edits")]
+            assert oa_posts, "OpenAI 扩图未调用 /images/edits"
+            results.append({"case": "扩图：OpenAI 协议透明蒙版 + /images/edits",
+                            "passed": True, "detail": "蒙版透明区=重绘带"})
 
             config_mod.remove_profile("selftest-gemini")
             assert len(config_mod.load_config()["profiles"]) == 1

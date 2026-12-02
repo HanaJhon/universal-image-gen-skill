@@ -142,6 +142,9 @@ RESOLUTION_ALIASES = {
     "4K": "4K", "4096": "4K",
 }
 GEMINI_API_SIZE = {"0.5K": "512", "1K": "1K", "2K": "2K", "4K": "4K"}
+# Gemini's published square-pixel examples imply a long-edge convention for
+# non-square ratios (4K = 4096 long edge). Used to size outpaint canvases.
+TIER_LONG_EDGE = {"0.5K": 512, "1K": 1024, "2K": 2048, "4K": 4096}
 
 
 def _norm_model(model: str | None) -> str:
@@ -368,3 +371,53 @@ def resolve_layout(protocol: str, model: str | None, *, size: str | None = None,
         "source": "explicit" if explicit else ("reference" if ref else "default"),
         "reference_size": list(ref) if ref else None, "notes": notes,
     }
+
+
+def target_ratio(model: str | None, *, aspect: str | None = None,
+                 source_size: tuple[int, int] | None = None) -> tuple[str, list[str]]:
+    """Choose the official ratio for an outpaint canvas.
+
+    Explicit aspect wins; otherwise derive from the source image when given.
+    """
+    preset = match_model(model)
+    ratios = preset["ratios"]
+    notes: list[str] = []
+    if aspect:
+        ratio = str(aspect).strip()
+        if ratio not in ratios:
+            m = re.fullmatch(r"\s*(\d+)\s*:\s*(\d+)\s*", ratio)
+            nearest = _nearest_ratio(int(m.group(1)), int(m.group(2)), ratios) \
+                if m else "1:1"
+            notes.append(f"比例 {ratio} 不在官方预设中，已就近匹配 {nearest}")
+            ratio = nearest
+        return ratio, notes
+    if source_size and source_size[0] > 0 and source_size[1] > 0:
+        return _nearest_ratio(source_size[0], source_size[1], ratios), notes
+    return "1:1", notes
+
+
+def official_pixels(model: str | None, ratio: str, tier: str | None) -> tuple[int, int]:
+    """Return the pixel size of the official canvas for a ratio + tier.
+
+    pixel-style models: cap by official edge/pixel limits (4K budget).
+    tier-style models: long edge from Google's K convention, short edge derived
+    from the ratio and aligned to 16 px.
+    """
+    preset = match_model(model)
+    if preset["style"] == "pixel":
+        if not preset.get("arbitrary"):
+            # Standard-size-only models have no pixel/edge limits to snap to.
+            return _size_tuple(_nearest_standard_size(ratio, preset["sizes"]))  # type: ignore[return-value]
+        return _size_tuple(_snap_openai_size(ratio, preset, tier or "4K"))  # type: ignore[return-value]
+    token = (_resolution_token(tier) or "4K").upper()
+    if token not in preset["resolutions"]:
+        token = _highest(preset["resolutions"])
+    long_edge = TIER_LONG_EDGE[token]
+    rw, rh = (int(v) for v in ratio.split(":", 1))
+    if rw >= rh:
+        w = long_edge
+        h = max(16, int(round(long_edge * rh / rw / 16)) * 16)
+    else:
+        h = long_edge
+        w = max(16, int(round(long_edge * rw / rh / 16)) * 16)
+    return w, h

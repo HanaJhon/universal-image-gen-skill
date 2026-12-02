@@ -5,6 +5,7 @@ Examples:
   python imagegen.py generate --prompt "一只在雨夜窗台上的橘猫" --out ./out
   python imagegen.py generate --prompt "把背景换成海边" --image ./source.png --mask ./mask.png
   python imagegen.py generate --prompt "..." --protocol gemini --aspect 1:1
+  python imagegen.py expand --image ./source.png --aspect 16:9 --prompt "向四周扩展场景"
   python imagegen.py config list
   python imagegen.py setup
   python imagegen.py serve-config
@@ -29,6 +30,7 @@ import secret_store
 import config as config_mod
 import setup_wizard
 import config_server
+import outpaint
 
 
 def _need_setup() -> dict:
@@ -139,8 +141,25 @@ def cmd_generate(args: argparse.Namespace) -> int:
                                    n=args.n, output_format=args.format,
                                    timeout=args.timeout)
 
-    out_dir = Path(args.out).expanduser().resolve() if args.out else Path.cwd() / "imagegen-output"
-    saved = [_save_bytes(r.data, out_dir, args.filename, i, len(results))
+    return _emit_result(
+        results=results, out=args.out, filename=args.filename, prompt=prompt,
+        started=started, extra={
+            "mode": mode,
+            "profile": profile["name"],
+            "protocol": effective,
+            "configured_protocol": protocol,
+            "routed": effective != protocol,
+            "model": profile.get("default_model"),
+            "layout": layout,
+        },
+    )
+
+
+def _emit_result(*, results: list, out: str | None, filename: str, prompt: str,
+                 started: float, extra: dict) -> int:
+    """Save upstream bytes verbatim and print one JSON report line."""
+    out_dir = Path(out).expanduser().resolve() if out else Path.cwd() / "imagegen-output"
+    saved = [_save_bytes(r.data, out_dir, filename, i, len(results))
              for i, r in enumerate(results)]
 
     preview_lines = ["# 生图结果", ""]
@@ -155,13 +174,7 @@ def cmd_generate(args: argparse.Namespace) -> int:
 
     report = {
         "ok": True,
-        "mode": mode,
-        "profile": profile["name"],
-        "protocol": effective,
-        "configured_protocol": protocol,
-        "routed": effective != protocol,
-        "model": profile.get("default_model"),
-        "layout": layout,
+        **extra,
         "prompt": prompt,
         "elapsed_seconds": round(time.time() - started, 2),
         "original_bytes_preserved": True,
@@ -175,6 +188,85 @@ def cmd_generate(args: argparse.Namespace) -> int:
     }
     print(json.dumps(report, ensure_ascii=False))
     return 0
+
+
+def cmd_expand(args: argparse.Namespace) -> int:
+    """Expand an image onto an official-size canvas (outpaint)."""
+    cfg = load_config()
+    if not cfg["profiles"]:
+        print(json.dumps(_need_setup(), ensure_ascii=False))
+        return 2
+
+    profile = _resolve_profile(cfg, args.profile, args.protocol)
+    configured = profile.get("protocol", "openai")
+    if args.model:
+        profile = dict(profile)
+        profile["default_model"] = args.model
+
+    key = secret_store.get_secret(profile)
+    if not key:
+        print(json.dumps({
+            "ok": False, "needs_setup": True,
+            "error": f"配置 {profile['name']!r} 的密钥不可用，请重新运行配置引导。",
+        }, ensure_ascii=False))
+        return 2
+
+    if not args.image:
+        raise RuntimeError("扩图需要 --image 指定原图")
+    source_path = Path(args.image).expanduser().resolve()
+    if not source_path.is_file():
+        raise RuntimeError(f"输入图片不存在：{source_path}")
+    source = source_path.read_bytes()
+
+    effective = effective_protocol(profile)
+    backend = get_backend(effective)
+    model = profile.get("default_model") or ""
+
+    ratio, ratio_notes = presets.target_ratio(
+        model, aspect=args.aspect, source_size=_image_dims(source))
+    layout = presets.resolve_layout(
+        effective, model, size=args.size or None, aspect=ratio,
+        reference_images=[source],
+    )
+    tier = layout["resolution"]
+    prepared = outpaint.build_canvas(
+        source, model, ratio=ratio, tier=tier,
+        pad=outpaint.parse_pad(args.pad), protocol=effective,
+    )
+    meta = prepared["meta"]
+    meta["notes"] = ratio_notes + [
+        "原图超过官方画布，已等比缩小后再扩图" if meta["downscaled"]
+        else "原图未超过官方画布，按原尺寸置中后扩图",
+    ]
+    meta["target_size"] = layout["size"]
+    meta["official_size_source"] = "model preset"
+
+    started = time.time()
+    results = backend.edit(
+        profile, key, prompt=args.prompt or "向四周自然扩展画面，保持原有内容",
+        images=[prepared["canvas"]], mask=prepared["mask"],
+        size=layout["size"], quality=args.quality, aspect=ratio,
+        n=args.n, output_format=args.format, timeout=args.timeout,
+    )
+    return _emit_result(
+        results=results, out=args.out, filename=args.filename,
+        prompt=args.prompt or "向四周自然扩展画面，保持原有内容",
+        started=started, extra={
+            "mode": "outpaint",
+            "profile": profile["name"],
+            "protocol": effective,
+            "configured_protocol": configured,
+            "routed": effective != configured,
+            "model": model,
+            "layout": layout,
+            "outpaint": meta,
+        },
+    )
+
+
+def _image_dims(raw: bytes) -> tuple[int, int] | None:
+    from common import image_dimensions
+    return image_dimensions(raw)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -197,6 +289,23 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--out", help="输出目录")
     g.add_argument("--filename", default="image")
     g.add_argument("--timeout", type=int, default=180)
+
+    e = sub.add_parser("expand", help="扩图：按模型官方尺寸出图，原图过大时先等比缩小")
+    e.add_argument("--image", required=True, help="待扩图原图")
+    e.add_argument("--prompt", "-p", default="向四周自然扩展画面，保持原有内容")
+    e.add_argument("--aspect", help="目标比例，如 16:9；留空则取原图最近官方比例")
+    e.add_argument("--size", help="档位 1K/2K/4K，留空默认 4K")
+    e.add_argument("--pad", default="0.15",
+                   help="每边扩图边距占画布比例 0~0.5（或 15%%），默认 0.15")
+    e.add_argument("--profile", help="指定配置名")
+    e.add_argument("--protocol", choices=["openai", "gemini"], help="只指定协议时自动选择对应配置")
+    e.add_argument("--model", help="本次临时使用的模型")
+    e.add_argument("--quality", help="low / medium / high / xhigh / max")
+    e.add_argument("--n", type=int, default=1)
+    e.add_argument("--format", default="png", choices=["png", "webp", "jpeg"])
+    e.add_argument("--out", help="输出目录")
+    e.add_argument("--filename", default="expanded")
+    e.add_argument("--timeout", type=int, default=180)
 
     sub.add_parser("setup", help="交互式配置引导（密钥隐藏输入）")
     s = sub.add_parser("serve-config", help="启动本机浏览器配置台")
@@ -221,6 +330,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.cmd == "generate":
         return cmd_generate(args)
+    if args.cmd == "expand":
+        return cmd_expand(args)
     parser.print_help()
     return 0
 

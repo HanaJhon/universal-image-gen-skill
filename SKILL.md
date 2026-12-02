@@ -1,11 +1,11 @@
 ---
 name: universal-image-gen
-description: "Generate and edit images through OpenAI-compatible gateways or Gemini native API, with untouched original PNG output shown as an in-conversation preview and official size/aspect-ratio presets auto-matched to the selected GPT or Nano Banana model. Use whenever the user asks to 生图/画图/出图/生成图片/文生图/图生图/局部重绘, mentions image generation models (gpt-image, nano-banana, gemini-image, DALL-E, flux), asks for 4K/分辨率/尺寸/比例, wants to switch image API endpoints or default models, or needs to configure image-generation API keys. Default protocol is the OpenAI-compatible gateway; switch to Gemini native only when the user explicitly asks for it."
+description: "Generate and edit images through OpenAI-compatible gateways or Gemini native API, with untouched original PNG output shown as an in-conversation preview and official size/aspect-ratio presets auto-matched to the selected GPT or Nano Banana model. Use whenever the user asks to 生图/画图/出图/生成图片/文生图/图生图/局部重绘/扩图/扩展图片, mentions image generation models (gpt-image, nano-banana, gemini-image, DALL-E, flux), asks for 4K/分辨率/尺寸/比例, wants to switch image API endpoints or default models, or needs to configure image-generation API keys. Default protocol is the OpenAI-compatible gateway; switch to Gemini native only when the user explicitly asks for it."
 license: MIT
-compatibility: "Python 3.10+. No third-party packages required. Needs network access to the configured image API."
+compatibility: "Python 3.10+. Pillow is required only for the `expand` command (pip install Pillow). Needs network access to the configured image API."
 metadata:
   author: Lochou
-  version: "1.3.0"
+  version: "1.4.0"
   protocol_default: openai
 ---
 
@@ -34,6 +34,7 @@ Keys are stored with Windows DPAPI or the OS keyring when available; the agent o
 | Any other image request | Use the OpenAI-compatible gateway — this is the default |
 | User asks for a size, ratio, or resolution | Follow **3. Generate → Automatic size and aspect ratio** |
 | User wants to edit an existing image | Follow **5. Editing an image** |
+| User wants to expand / outpaint an image | Follow **5b. Expanding an image** |
 | User wants to switch endpoint or default model | Follow **6. Profiles** |
 
 To check configuration without exposing anything:
@@ -134,6 +135,32 @@ Mask conventions:
 
 The mask should match the source image's pixel dimensions. See [references/editing.md](references/editing.md) for details.
 
+## 5b. Expanding an image (outpaint)
+
+Use the dedicated `expand` command — it guarantees the result lands on an **official model size**:
+
+```bash
+python SKILL_DIR/scripts/imagegen.py expand \
+  --image /path/to/source.png \
+  --aspect 16:9 --size 4K --pad 0.15 \
+  --prompt "向四周自然扩展场景" \
+  --out ./imagegen-output
+```
+
+- `--aspect` — target ratio; leave empty to use the source image's nearest official ratio.
+- `--size` — resolution tier; leave empty for 4K. The target canvas is computed from the selected **model's** official preset.
+- `--pad` — repaint band per edge as a fraction of the canvas (default `0.15`, i.e. 15%; `0.2` = 20%). Must be between 0 and 0.5.
+
+Sizing rule (do not reimplement it yourself):
+
+1. Compute the official canvas from the model preset (e.g. nano-banana-pro 16:9 + 4K → 4096x2304).
+2. If the source is **larger** than that canvas, scale it down proportionally so it fits inside the canvas **with the padding band still reserved**, then center it. Example: 4096x4096 → 16:9 4K becomes ~1614x1614 placed in a 4096x2304 canvas.
+3. If the source already fits, keep its native size and center it.
+4. Generate a protocol-correct mask: OpenAI gets a transparent band (repaint region), Gemini / grsai get a white-on-black band.
+5. Send the canvas + mask through `backend.edit`; the returned bytes are saved verbatim.
+
+The JSON report adds an `outpaint` object with `original_size`, `canvas_size`, `placed_size`, `offset`, `scale`, `downscaled`, and `mask_convention`, so the actual geometry can be verified. Requires Pillow (`pip install Pillow`).
+
 ## 6. Profiles
 
 ```bash
@@ -152,7 +179,7 @@ The browser console also exposes switch / delete / save buttons, so the user can
 - **Gemini native (opt-in)** — `GET {base}/v1beta/models`, `POST {base}/v1beta/models/{model}:generateContent`; image bytes come back in `inlineData.data`. Default base is `https://generativelanguage.googleapis.com`.
 - Details and gateway quirks: [references/protocols.md](references/protocols.md)
 - Key storage and configuration details: [references/configuration.md](references/configuration.md)
-- Editing and mask conventions: [references/editing.md](references/editing.md)
+- Editing, masks, and outpaint geometry: [references/editing.md](references/editing.md)
 - Official size / ratio / resolution presets: [references/model-presets.md](references/model-presets.md)
 - Per-agent install commands (npx / scripts / manual): [references/installation.md](references/installation.md)
 
