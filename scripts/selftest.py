@@ -457,6 +457,61 @@ def main() -> int:
                             "detail": f"{len(summary['profiles'])} 个配置"})
 
             os.environ.pop("UIG_CONFIG_DIRS", None)
+
+            # 15. one-line paste: no file upload, no env-var UI needed.
+            import quickconfig
+            os.environ["UNIVERSAL_IMAGE_GEN_CONFIG"] = str(root / "paste" / "profiles.json")
+            pasted = quickconfig.ingest(
+                f"{base}/v1 | sk-paste-selftest-0001 | nano-banana-pro")
+            assert pasted["ok"] and pasted["active_profile"] == "chat-1"
+            assert "sk-paste-selftest-0001" not in json.dumps(pasted, ensure_ascii=False)
+            pasted_cfg = config_mod.load_config()
+            assert pasted_cfg["profiles"]["chat-1"]["base_url"] == base + "/v1"
+            assert secret_store.get_secret(pasted_cfg["profiles"]["chat-1"]) \
+                == "sk-paste-selftest-0001"
+            # A labelled line works too, and a bare key rotates the active profile.
+            quickconfig.ingest("接口：https://api.example.com/v1 密钥：sk-labelled-0005 "
+                               "模型：gpt-image-2.5-sunburst")
+            assert config_mod.load_config()["profiles"]["chat-2"]["default_model"] \
+                == "gpt-image-2.5-sunburst"
+            quickconfig.ingest("sk-rotated-selftest-0002")
+            rotated = config_mod.load_config()
+            assert secret_store.get_secret(rotated["profiles"]["chat-2"]) \
+                == "sk-rotated-selftest-0002"
+
+            # share -> paste round-trip between two machines/stores
+            share_view = quickconfig.share()
+            assert share_view["contains_keys"]
+            assert "sk-rotated-selftest-0002" not in json.dumps(
+                {k: v for k, v in share_view.items() if k != "code"}, ensure_ascii=False)
+            os.environ["UNIVERSAL_IMAGE_GEN_CONFIG"] = str(root / "paste2" / "profiles.json")
+            restored = quickconfig.ingest(share_view["code"])
+            assert restored["active_profile"] == "chat-2"
+            assert secret_store.get_secret(
+                config_mod.load_config()["profiles"]["chat-2"]) == "sk-rotated-selftest-0002"
+            results.append({"case": "一行粘贴配置（粘贴/裸密钥轮换/配置码往返）",
+                            "passed": True,
+                            "detail": "无需上传文件，输出不含密钥明文"})
+
+            # 16. zero-config: use the gateway key the platform already injected.
+            os.environ["UNIVERSAL_IMAGE_GEN_CONFIG"] = str(root / "none" / "profiles.json")
+            os.environ.update({"OPENAI_API_KEY": "sk-platform-selftest-0003",
+                               "OPENAI_BASE_URL": base + "/v1",
+                               "OPENAI_MODEL": "gpt-image-2.5-sunburst"})
+            detected = imagegen._pick_profile(
+                config_mod.load_config(), argparse.Namespace(profile=None, protocol=None))
+            assert detected and detected["source"] == "platform-env"
+            assert secret_store.get_secret(detected) == "sk-platform-selftest-0003"
+            pbuf = io.StringIO()
+            with contextlib.redirect_stdout(pbuf):
+                assert imagegen.cmd_generate(_args(base, "", "", str(root / "out-platform"))) == 0
+            report = json.loads(pbuf.getvalue().strip().splitlines()[-1])
+            assert report["profile_source"] == "platform-env"
+            assert "sk-platform-selftest-0003" not in pbuf.getvalue()
+            for var in ("OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENAI_MODEL"):
+                os.environ.pop(var, None)
+            results.append({"case": "平台已注入密钥时零配置出图",
+                            "passed": True, "detail": "OPENAI_API_KEY → profile_source=platform-env"})
         finally:
             server.shutdown()
             server.server_close()

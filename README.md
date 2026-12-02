@@ -14,7 +14,7 @@
 - 官方尺寸预设：按所选模型名（而非协议）自动匹配分辨率与比例；无要求时默认 1:1 + 4K，有参考图时按参考图比例就近匹配
 - grsai 网关自适应：grsai + nano-banana 自动改走原生任务接口，4K 真正生效（兼容接口会静默降到 1K）
 - 多配置：可建多个两种协议的配置，切换配置、切换配置内默认模型
-- 在线 Agent 可用：平台能设变量就用 `UIG_*`，只能传文件就上传 `imagegen-config.json` 配 `--config-file`，都不需要改技能内部文件
+- 在线 Agent 可用：平台已注入密钥时零配置直接用；否则发一行 `地址 | 密钥 | 模型` 或一行 `uig1:` 配置码，`config paste` 即完成，不需要上传文件
 - 密钥安全：密钥不进聊天记录；Windows 用 DPAPI、其他平台优先用系统钥匙串
 - 零三方依赖：Python 3.10+ 标准库即可运行
 
@@ -194,15 +194,49 @@ python scripts/setup_wizard.py
 
 ### 在线 Agent 没有本机程序怎么办
 
-网页版 / 云端 Agent 通常跑不了上面两条交互路径：没有 TTY 跑不了隐藏输入向导，绑定在沙箱 `127.0.0.1` 的配置台也不是你浏览器能访问的地址。这类环境按下面的顺序选一种：
+网页版 / 云端 Agent 通常跑不了上面两条交互路径：没有 TTY 跑不了隐藏输入向导，绑定在沙箱 `127.0.0.1` 的配置台也不是你浏览器能访问的地址。按下面的顺序取最省事的一种，**前两种不需要上传文件**：
 
-| 你的环境 | 用哪种 | 密钥是否进对话 |
+| 你的环境 | 用哪种 | 你要做的动作 |
 |---|---|---|
-| 平台有「密钥 / 环境变量 / Secrets」设置 | 填 `UIG_*` 环境变量 | 不进 |
-| 能上传文件，但没有变量设置 | 上传 `imagegen-config.json`，命令加 `--config-file` | 不进（密钥在文件里，不在消息里） |
-| 只能发消息，文件和环境变量都没有 | 该环境无法使用，改用本地 CLI 类 Agent | — |
+| 平台已注入 `OPENAI_API_KEY` / `GEMINI_API_KEY` | 零配置，直接用 | 无 |
+| 平台没有可用密钥 | 发一行 `接口地址 \| 密钥 \| 模型` | 一条消息 |
+| 在意密钥不进聊天记录 | `UIG_*` 变量，或上传配置文件 | 填变量 / 传一个文件 |
+| 三者都没有 | 该环境无法使用，改用本地 CLI 类 Agent | — |
 
-**方式 A：平台环境变量**（在平台设置里填，仍然不进对话）：
+**方式 A：零配置。** 很多云端 Agent 自带的模型网关会以 `OPENAI_API_KEY`（可能还有 `OPENAI_BASE_URL`）注入环境变量。技能检测到就直接用，报告里 `profile_source` 为 `platform-env`，你什么都不用配。`python scripts/imagegen.py config env` 可以看到是否命中（`platform_env.available`）。
+
+**方式 B：一句话粘贴（推荐，无需上传）。** 让 Agent 直接说格式，你回一条消息即可：
+
+```
+https://api.example.com/v1 | sk-xxxx | nano-banana-pro
+```
+
+Agent 内部执行（密钥不经过命令行参数）：
+
+```bash
+printf '%s' 'https://api.example.com/v1 | sk-xxxx | nano-banana-pro' \
+  | python <skill>/scripts/imagegen.py config paste
+```
+
+- 支持：`地址 | 密钥 | 模型`、带标签的文本（`接口：… 密钥：… 模型：…`）、只发一个密钥（轮换当前配置的密钥）、以及 `config share` 生成的一行码。
+- 写入位置自动选：正常配置目录 → `$UIG_UPLOAD_DIR` → `/mnt/data` → `/mnt/user-data/outputs` → 当前目录。沙箱只读也不影响。
+- 同一接口重复粘贴会**原地更新**该配置，不会堆一串重复项。
+- 输出只有配置名、打码后的密钥和 `warnings`，不会回显密钥。
+
+**本地已配置好时更省事**：在终端跑 `config share`，把打印出的一行 `uig1:...`（约 200 字符）发给在线 Agent，让它 `config paste` 即可，多配置也能一起带过去：
+
+```bash
+python scripts/imagegen.py config share            # 当前配置
+python scripts/imagegen.py config share --all      # 全部配置
+```
+
+在终端（TTY）里运行会直接打印配置码；如果是在 Agent 窗口里运行，命令只会写 `imagegen-share.txt` 并返回路径——避免密钥出现在对话里。`--print` 可强制打印，`--out 文件` 可指定落点。
+
+> 权衡说明：配置码 / 粘贴行里含明文密钥，发进对话就会留在记录里。介意的话走方式 C（变量或文件，密钥从不进消息）。用限额密钥、会话结束后轮换，是这条捷径的正确用法。
+
+**方式 C：平台变量或便携文件（密钥不进对话）。**
+
+环境变量（在平台设置里填）：
 
 | 变量 | 必需 | 说明 |
 |---|---|---|
@@ -211,47 +245,40 @@ python scripts/setup_wizard.py
 | `UIG_PROTOCOL` | 否 | `openai`（默认）或 `gemini` |
 | `UIG_MODEL` | 否 | 默认模型 |
 
-已保存的配置优先，环境变量只在没有任何配置时生效；单次强制用环境变量可加 `--profile env`。环境变量模式**不写盘**，报告里 `profile_source` 为 `env`。`python scripts/imagegen.py config env` 查看当前状态（密钥打码）。
+已保存的配置优先，环境变量只在没有任何配置时生效；单次强制用环境变量可加 `--profile env`。环境变量模式**不写盘**，报告里 `profile_source` 为 `env`。
 
-**方式 B：便携配置文件**（平台不能改环境变量，但能上传附件）：
+便携文件：
 
-1. 在本机（或任何配好过的地方）生成一个自包含文件：
+1. 在本机（或任何配好过的地方）生成：
 
    ```bash
    python scripts/imagegen.py config export --with-key --out imagegen-config.json
    ```
 
-   密钥只写进文件，**不会打印到对话里**；生成的报告只有路径、配置名和 `contains_keys`。
+   密钥只写进文件，**不会打印到对话里**；报告只有路径、配置名和 `contains_keys`。
 
-2. 把这个 `imagegen-config.json` 上传到在线 Agent 的对话里。
+2. 把 `imagegen-config.json` 上传到在线 Agent 的对话里。
 
-3. 让 Agent 用这个文件跑：
+3. 命令加 `--config-file` 使用：
 
    ```bash
    python <skill>/scripts/imagegen.py generate --prompt "..." \
      --config-file /mnt/data/imagegen-config.json
    ```
 
-也可以手写一个最小文件（只有一个配置时最省事）：
+也可以手写最小文件：
 
 ```json
-{
-  "api_key": "sk-...",
-  "base_url": "https://api.openai.com/v1",
-  "protocol": "openai",
-  "model": "nano-banana-pro"
-}
+{"api_key":"sk-...","base_url":"https://api.openai.com/v1","protocol":"openai","model":"nano-banana-pro"}
 ```
 
 细节：
 
 - `--config-file` 对所有子命令有效（`generate` / `expand` / `config` / `serve-config`）。
-- 不写 `--config-file` 时，技能会在上传目录（`/mnt/data`、`/mnt/user-data/uploads`、`~/Downloads`、当前目录、技能目录等）自动找 `imagegen-config.json` / `uig-config.json`，所以文件放在哪都能被认出来；可用 `UIG_CONFIG_DIRS` 指定搜索目录。
+- 不写 `--config-file` 时，技能会在上传目录（`/mnt/data`、`/mnt/user-data/uploads`、`~/Downloads`、当前目录、技能目录等）自动找 `imagegen-config.json` / `uig-config.json`；可用 `UIG_CONFIG_DIRS` 指定搜索目录。
 - 文件可以是单个配置，也可以是 `config export` 的完整结构（多配置 + `active_profile`）；多配置时用 `--profile 名字` 切换，不需要写盘。
 - 上传目录通常只读：读配置、出图都正常；`config use` / `config model` 这类要写盘的操作会给出明确提示，改用 `--profile` / `--model` 做单次覆盖即可。
 - 回到本机后想合回本地库：`python scripts/imagegen.py config import imagegen-config.json`，密钥会重新加密存储。
-
-> 关于“密钥打码”：密钥一旦粘贴进聊天，消息原文就已经存在，Agent 无法可靠地事后打码。本项目的做法是**从源头不让密钥进入对话**——浏览器本机页面 / 隐藏终端输入 / 平台环境变量 / 上传文件。若已经粘贴过，请立即去服务商后台吊销该密钥。
 
 配置存储在 `~/.config/universal-image-gen/profiles.json`，可用 `UNIVERSAL_IMAGE_GEN_CONFIG` 或 `--config-file` 覆盖。
 
@@ -316,11 +343,13 @@ python scripts/imagegen.py config model NAME MODEL
 python scripts/imagegen.py config remove NAME
 python scripts/imagegen.py config export --with-key --out imagegen-config.json  # 供在线 Agent 上传
 python scripts/imagegen.py config import imagegen-config.json                  # 合回本地并重新加密
+python scripts/imagegen.py config share                                       # 一行配置码，发到对话里粘贴
+python scripts/imagegen.py config paste                                       # 读取粘贴内容并完成配置
 ```
 
 所有 `config` 子命令都支持 `--config-file <文件>`，可以在不改动本地配置的情况下查看/使用上传来的配置。
 
-自检（mock 各协议，不需要真实密钥或网络）覆盖 16 项：密钥加密存取、多配置切换、两协议生成与字节保真、官方预设匹配、grsai 自动路由、图生图/局部重绘、扩图（含超大原图缩小）、配置台自行结束与退出后仍可切换、环境变量兜底、便携配置文件（自动发现 / `--config-file` / 只读可用）、导出含密钥配置但不回显。
+自检（mock 各协议，不需要真实密钥或网络）覆盖 18 项：密钥加密存取、多配置切换、两协议生成与字节保真、官方预设匹配、grsai 自动路由、图生图/局部重绘、扩图（含超大原图缩小）、配置台自行结束与退出后仍可切换、环境变量兜底、便携配置文件（自动发现 / `--config-file` / 只读可用）、导出含密钥配置但不回显、一行粘贴（含裸密钥轮换与配置码往返）、平台注入密钥时零配置出图。
 
 ```bash
 python scripts/selftest.py

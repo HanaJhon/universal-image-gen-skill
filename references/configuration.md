@@ -4,7 +4,7 @@
 
 Default: `~/.config/universal-image-gen/profiles.json` (Windows: under the user home directory). Override with `UNIVERSAL_IMAGE_GEN_CONFIG`.
 
-Lookup order for the store: `--config-file PATH` > `UNIVERSAL_IMAGE_GEN_CONFIG` / `UIG_CONFIG_FILE` > the default path > an auto-discovered portable file (only when the default path does not exist — see **Route 2** below).
+Lookup order for the store: `--config-file PATH` > `UNIVERSAL_IMAGE_GEN_CONFIG` / `UIG_CONFIG_FILE` > the default path > an auto-discovered portable file (only when the default path does not exist — see **Route 3** below).
 
 ```json
 {
@@ -58,15 +58,61 @@ Exiting the console **does not** affect saved configuration. The server is a sta
 
 Most hosted chat agents (web UIs and vendor sandboxes) cannot use either interactive path: there is no TTY for `setup_wizard.py`, and a server bound to `127.0.0.1` inside the vendor's sandbox is not reachable from the user's browser. Do not attempt `serve-config` there.
 
-Pick by what the platform actually allows:
+Try in this order — the first two require no file handling at all:
 
-| Platform capability | Route | Key in transcript? |
-|---|---|---|
-| Secret / environment-variable settings | `UIG_*` env vars | no |
-| Attachment upload, no env settings | portable config file + `--config-file` | no (key stays in the uploaded file) |
-| Neither | unusable — use a local CLI agent | — |
+| # | Situation | Route | Key in transcript? |
+|---|---|---|---|
+| 0 | Platform injected `OPENAI_API_KEY` / `GEMINI_API_KEY` | nothing to do | no |
+| 1 | Usable key exists, but no secret store | one-line paste | yes, once |
+| 2 | User / platform can set secrets | `UIG_*` variables | no |
+| 3 | Attachment upload only | portable file + `--config-file` | no (key stays in the file) |
+| 4 | None of the above | unusable — use a local CLI agent | — |
 
-### Route 1 — environment variables
+### Route 0 — platform-injected credentials
+
+Some sandboxes already point at an image-capable gateway. `config env` reports it under `platform_env`; a generate call in that state returns `"profile_source": "platform-env"`.
+
+| Variable | Used for |
+|---|---|
+| `OPENAI_API_KEY` + optional `OPENAI_BASE_URL`, `OPENAI_IMAGE_MODEL` / `OPENAI_MODEL` | OpenAI-compatible gateway |
+| `GEMINI_API_KEY` + optional `GEMINI_IMAGE_MODEL` / `GEMINI_MODEL` | Gemini native |
+
+Precedence: saved profiles > `--profile env` / `UIG_*` > this detection. Disable it with `UIG_NO_PLATFORM_ENV=1`; force it with `--profile platform`. If the injected key has no image model, the upstream error is explicit — switch to a pasted profile then.
+
+### Route 1 — one-line paste
+
+The lowest-friction route when the user has a key but the platform has no secret store. One chat message, no upload:
+
+```
+https://api.example.com/v1 | sk-xxxx | nano-banana-pro
+```
+
+The agent pipes it to the skill (never as a command-line argument):
+
+```bash
+printf '%s' '<the line>' | python scripts/imagegen.py config paste
+```
+
+Accepted inputs:
+
+| Input | Behaviour |
+|---|---|
+| `url \| key \| model` | new profile, or update of the profile with the same `base_url` |
+| labelled text (`接口：… 密钥：… 模型：…`, `base_url=… key=… model=…`) | same, order-independent |
+| bare key (`sk-…`) | rotates the active profile's secret |
+| `uig1:…` code | full profiles from `config share`, multi-profile supported |
+| JSON object | same shapes as the portable file |
+
+Writing:
+
+- Target order: normal store → `$UIG_UPLOAD_DIR` → `/mnt/data` → `/mnt/user-data/outputs` → cwd. A read-only sandbox home is fine; the agent can still generate in later turns because discovery finds the written file.
+- Re-pasting the same endpoint updates in place; different endpoints get `chat-2`, `chat-3`…
+- Output contains the profile name, endpoint, model, masked key and `warnings` — never the key itself.
+- If the environment has no DPAPI/keyring the secret is stored plaintext in that sandbox file (`warnings` says so). Sandboxes are ephemeral; on a real machine re-run the console to get encrypted storage.
+
+Security note: a pasted key is in the transcript, permanently. This route exists because uploads are clunky; use a spend-limited or rotated key, and prefer Route 2/3 when the platform supports them. `config share` prints a `uig1:...` line (~200 chars, all profiles) that can be pasted instead of the raw line — run it in a **local terminal**, not through an agent. When stdout is not a TTY (i.e. an agent ran it) `share` writes `imagegen-share.txt` and returns only the path, unless `--print` is given.
+
+### Route 2 — environment variables
 
 Usually the platform's "secrets" or "environment" settings, so the key still never enters the chat:
 
@@ -84,7 +130,7 @@ Behaviour:
 - An env profile is in-memory only: nothing is written to disk, and generated results report `"profile_source": "env"`.
 - `config env` prints the current env status with the key masked. `generate` on an unconfigured setup returns `env_fallback.current` so the agent can tell the user exactly which variable is missing.
 
-### Route 2 — portable config file
+### Route 3 — portable config file
 
 For sandboxes where the user can upload a file but cannot change env vars or edit anything inside the skill. The skill reads the file, so no file editing is required on the user's side.
 
@@ -148,6 +194,8 @@ Note that a hosted agent also needs a filesystem to receive `image.png`. If the 
 - `config model NAME MODEL` changes one profile's default model without touching others.
 - `generate --protocol gemini` selects a Gemini profile even when OpenAI is active, without changing the active profile.
 - `generate --profile NAME --model MODEL` is a one-off override; nothing is persisted.
+- `--profile platform` forces the platform-injected key; `--profile env` forces the `UIG_*` variables.
+- `config share [--all]` prints a one-line `uig1:...` code carrying one or all profiles; `config paste` (stdin) recreates them elsewhere, including a sandbox. Re-pasting an existing endpoint updates that profile in place.
 
 ## Optional `extra` fields
 

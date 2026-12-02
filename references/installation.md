@@ -97,12 +97,13 @@ DSH 只扫描一层目录，**不支持** `skills/分类/名字/SKILL.md` 这种
 
 ## 云端 / 网页版 Agent（无法访问本机文件）
 
-这类环境不需要改技能内部文件，配置按平台能力二选一：
+这类环境不需要改技能内部文件，按省事程度依次尝试：
 
-- 平台能设密钥/环境变量：填 `UIG_API_KEY`、`UIG_BASE_URL`、`UIG_PROTOCOL`、`UIG_MODEL`。
-- 平台只能上传附件：在本地执行 `python scripts/imagegen.py config export --with-key --out imagegen-config.json`，把生成的文件上传进对话，之后每条命令加 `--config-file <文件路径>`。
+1. 平台已注入 `OPENAI_API_KEY` / `GEMINI_API_KEY`：零配置，直接用（`config env` 里看 `platform_env`）。
+2. 没有可用密钥：发一行 `接口地址 | 密钥 | 模型`，让 Agent 执行 `config paste`（stdin 传入），不用上传文件。
+3. 在意密钥不进聊天记录：平台变量 `UIG_*`，或本地 `config export --with-key` 后上传文件并加 `--config-file`。
 
-两者都不支持的环境（既不能设变量，也不能传文件）无法运行本技能。详见 [configuration.md](configuration.md) 的 “Hosted / web agents”。
+详细说明见 [configuration.md](configuration.md) 的 “Hosted / web agents”。
 
 ## 安装后验证
 

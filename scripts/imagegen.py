@@ -31,6 +31,7 @@ import presets
 import secret_store
 import config as config_mod
 import env_profile as env_profile_mod
+import platform_env as platform_env_mod
 import portable as portable_mod
 import setup_wizard
 import config_server
@@ -41,39 +42,45 @@ def _need_setup() -> dict:
     return {
         "ok": False,
         "needs_setup": True,
-        "error": "尚未配置生图接口。按运行环境选一种：\n"
-                 "  A. 本机可开浏览器：python scripts/imagegen.py serve-config\n"
-                 "  B. 本机有终端：python scripts/setup_wizard.py\n"
-                 "  C. 平台能设密钥/环境变量：UIG_API_KEY / UIG_BASE_URL / "
-                 "UIG_PROTOCOL / UIG_MODEL\n"
-                 "  D. 在线 Agent 不能改文件也不能设变量：让用户把 imagegen-config.json "
-                 "上传到对话，然后加 --config-file <上传路径>\n"
-                 "     （也可直接用 python scripts/imagegen.py config export --with-key "
-                 "--out imagegen-config.json 在本地生成后再上传）",
+        "error": "尚未配置生图接口。按运行环境选最省事的一种：\n"
+                 "  A. 平台已注入 OPENAI_API_KEY / GEMINI_API_KEY：什么都不用做，"
+                 "直接 generate（报告里 profile_source=platform-env）\n"
+                 "  B. 在线 Agent 没有变量设置、也不想传文件：让用户发一行 "
+                 "`接口地址 | 密钥 | 模型`，执行 "
+                 "`printf '%s' '<那行内容>' | python <skill>/scripts/imagegen.py config paste`\n"
+                 "     （本地已配置好时更省事：终端跑 config share，把输出的一行码发过来再 paste）\n"
+                 "  C. 平台能设密钥/环境变量：UIG_API_KEY / UIG_BASE_URL / UIG_PROTOCOL / UIG_MODEL\n"
+                 "  D. 能上传附件：上传 imagegen-config.json，命令加 --config-file <路径>\n"
+                 "  E. 本机：python scripts/imagegen.py serve-config 或 setup_wizard.py",
         "env_fallback": {
             "variables": ["UIG_API_KEY", "UIG_BASE_URL", "UIG_PROTOCOL", "UIG_MODEL"],
             "current": env_profile_mod.describe(),
         },
+        "platform_env": platform_env_mod.describe(),
         "portable_file": portable_mod.status(),
         "config_path": str(config_path()),
+        "paste_example": "https://api.example.com/v1 | sk-xxxx | nano-banana-pro",
     }
 
 
 def _pick_profile(cfg: dict, args: argparse.Namespace) -> dict | None:
-    """Resolve the profile to use, including the env fallback.
+    """Resolve the profile to use, including env fallbacks.
 
-    Saved profiles always win. Env vars are used only when the user asks for
-    them explicitly (`--profile env`) or nothing has been saved yet.
+    Saved profiles always win. Then an explicitly requested `--profile env`,
+    then platform-injected credentials (zero-config), then the UIG_* variables.
     """
     name = getattr(args, "profile", None)
     env_p = env_profile_mod.from_env()
+    platform_p = platform_env_mod.from_env()
     if name == "env":
-        return env_p
+        return env_p or platform_p
+    if name == "platform":
+        return platform_p
     if cfg["profiles"]:
         return _resolve_profile(cfg, name, getattr(args, "protocol", None))
     if name:
         return None  # a specific named profile was requested but none is saved
-    return env_p
+    return platform_p or env_p
 
 
 def _resolve_profile(cfg: dict, profile_name: str | None, protocol: str | None) -> dict:

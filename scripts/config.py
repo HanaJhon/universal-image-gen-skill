@@ -260,6 +260,19 @@ def _cli(argv: list[str] | None = None) -> int:
     p_imp = sub.add_parser("import", help="导入便携配置（密钥会重新加密存储）")
     p_imp.add_argument("file")
 
+    p_share = sub.add_parser("share", help="生成一行配置码，发给在线 Agent 即可完成配置")
+    p_share.add_argument("--profile", action="append", help="要分享的配置，可重复")
+    p_share.add_argument("--all", action="store_true", help="分享全部配置")
+    p_share.add_argument("--out", help="写入文件而不是打印（更隐蔽）")
+    p_share.add_argument("--print", dest="force_print", action="store_true",
+                         help="即使输出不是终端也打印配置码（会出现在 Agent 窗口里）")
+
+    p_paste = sub.add_parser("paste", help="从标准输入粘贴一行配置完成设置（无需上传文件）")
+    p_paste.add_argument("--name", help="配置名，默认沿用同名/新建 chat-N")
+    p_paste.add_argument("--model", help="覆盖默认模型")
+    p_paste.add_argument("--protocol", choices=["openai", "gemini"])
+    p_paste.add_argument("--target", help="写入指定配置文件（默认自动选可写位置）")
+
     args = parser.parse_args(argv)
 
     if args.cmd == "add":
@@ -307,13 +320,51 @@ def _cli(argv: list[str] | None = None) -> int:
         print(json.dumps({"ok": True, "removed": args.name}, ensure_ascii=False))
     elif args.cmd == "env":
         import env_profile
-        print(json.dumps({"ok": True, **env_profile.describe()},
+        import platform_env
+        import portable
+        print(json.dumps({"ok": True, **env_profile.describe(),
+                          "platform_env": platform_env.describe(),
+                          "portable_file": portable.status()},
                          ensure_ascii=False, indent=2))
     elif args.cmd == "export":
         print(json.dumps(export_portable(args.out, args.profile, args.with_key),
                          ensure_ascii=False, indent=2))
     elif args.cmd == "import":
         print(json.dumps(import_portable(args.file), ensure_ascii=False, indent=2))
+    elif args.cmd == "share":
+        import quickconfig
+        result = quickconfig.share(args.profile, args.all)
+        code = result.pop("code")
+        # Printing the code into an agent window leaks the key. Only do it on a
+        # real terminal, or when the user explicitly asks for it.
+        if args.force_print or (not args.out and sys.stdout.isatty()):
+            payload = {"ok": True, "code": code, **result}
+        else:
+            target = Path(args.out).expanduser().resolve() if args.out \
+                else (Path.cwd() / "imagegen-share.txt")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(code, encoding="utf-8")
+            try:
+                target.chmod(0o600)
+            except OSError:
+                pass
+            payload = {
+                "ok": True,
+                "out": str(target),
+                "profiles": result["profiles"],
+                "contains_keys": result["contains_keys"],
+                "next": "配置码已写入上面的文件：请你在本机打开这个文件，复制里面的整行内容，"
+                        "作为消息发到在线 Agent 会话里，再让 Agent 执行 config paste。"
+                        "（默认不打印是为了避免密钥出现在 Agent 窗口）",
+            }
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+    elif args.cmd == "paste":
+        import quickconfig
+        text = sys.stdin.read()
+        print(json.dumps(quickconfig.ingest(
+            text, name=args.name, model=args.model,
+            protocol=args.protocol, target=args.target),
+            ensure_ascii=False, indent=2))
     return 0
 
 

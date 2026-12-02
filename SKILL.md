@@ -5,7 +5,7 @@ license: MIT
 compatibility: "Python 3.10+. Pillow is required only for the `expand` command (pip install Pillow). Needs network access to the configured image API."
 metadata:
   author: Lochou
-  version: "1.6.0"
+  version: "1.7.0"
   protocol_default: openai
 ---
 
@@ -17,12 +17,13 @@ One skill, two protocols, original bytes preserved, preview inside the conversat
 
 ## 0. Read this first — key safety
 
-**Never ask the user to paste an API key into the chat.** Anything typed into a chat becomes part of the transcript, and agents cannot reliably redact it afterwards. Instead:
+**Do not ask for an API key in chat by default.** Anything typed into a chat becomes part of the transcript, and agents cannot reliably redact it afterwards. Instead:
 
 - Preferred: start the localhost console — `python SKILL_DIR/scripts/imagegen.py serve-config` — and open the URL it prints in the preview panel. The user types the key into that browser page. It never reaches the conversation.
 - Alternative: `python SKILL_DIR/scripts/setup_wizard.py` in a real terminal. The key is entered with hidden input.
-- Hosted/web agents with no local terminal and no reachable localhost: use the env-var fallback, or have the user upload a portable config file. Both are in **2. Configuration guidance**.
-- If the user *already* pasted a key into the chat, tell them plainly: that key is exposed in the transcript and should be revoked/rotated at the provider. Then configure it through one of the two safe paths above. Do not repeat the key back.
+- Hosted/web agents: first check whether the platform already injected a key (`config env` → `platform_env`). If not, use the one-line paste or uploaded-file routes in **2. Configuration guidance**.
+- **Only exception for chat-pasted keys**: the platform has no secret store and the user finds file uploads cumbersome. Then use Route 2 in section 2 — one line, piped to `config paste`, never echoed back — and disclose once that the line stays in the history, so a spend-limited/rotated key is preferable.
+- If the user *already* pasted a key into the chat, tell them plainly: that key is exposed in the transcript and should be revoked/rotated at the provider. Then configure it through one of the safe paths above. Do not repeat the key back.
 
 Keys are stored with Windows DPAPI or the OS keyring when available; the agent only ever sees a masked summary.
 
@@ -68,15 +69,34 @@ Exiting does not touch the saved configuration: profiles live in `profiles.json`
 
 ### Hosted agents that cannot start local programs
 
-If the agent has no real terminal and the user's browser cannot reach the sandbox's `127.0.0.1`, neither interactive path works. Choose by what the platform allows — **do not ask for a key in chat in either case**:
+If the agent has no real terminal and the user's browser cannot reach the sandbox's `127.0.0.1`, neither interactive path works. Try these in order — stop at the first that applies:
 
-| Platform allows | Route |
-|---|---|
-| Secret / env-var settings | `UIG_*` variables (below) |
-| Attachment upload only | portable `imagegen-config.json` + `--config-file` |
-| Neither | the skill cannot run there; suggest a local CLI agent |
+| # | Situation | Effort for the user |
+|---|---|---|
+| 1 | The platform already injected `OPENAI_API_KEY` / `GEMINI_API_KEY` | zero — just generate |
+| 2 | No usable key injected, but the user has one | one chat message (`url \| key \| model`) |
+| 3 | User cares about the key never appearing in the transcript | upload one small file, or set `UIG_*` secrets |
+| 4 | Nothing above | the skill cannot run there; suggest a local CLI agent |
 
-**Route A — environment variables** (set them through the platform's secret/env settings, never in chat):
+**Route 1 — zero config.** Run `config env` first. If `platform_env.available` is true, or a generate call returns `profile_source: "platform-env"`, the platform's own gateway is already in use — do not ask the user for anything. Override with `--profile platform` / `UIG_*` / a pasted config when the injected key has no image model.
+
+**Route 2 — one-line paste (no upload).** Default for hosted agents:
+
+1. Ask for one line in the chat, formatted as `接口地址 | 密钥 | 模型` (a bare key alone rotates the current profile; a `config share` code also works). Say it once, briefly: this line stays in the conversation history, so a spend-limited key that gets rotated afterwards is the safer choice.
+2. Pipe it straight into the skill — never retype the key into a command argument:
+
+```bash
+printf '%s' 'https://api.example.com/v1 | sk-xxxx | nano-banana-pro' \
+  | python SKILL_DIR/scripts/imagegen.py config paste
+```
+
+3. The JSON result reports `profiles`, `active_profile`, masked `key`, and `warnings` — **never** the key. Do not repeat the key in your reply. Then continue with normal `generate` calls; the pasted store is picked up automatically next turn.
+
+If the user already configured this skill somewhere else, `python SKILL_DIR/scripts/imagegen.py config share` in a local terminal prints one `uig1:...` line (about 200 characters) that can be pasted instead — same one message, no file, all profiles intact. Run through an agent instead of a terminal, it deliberately writes `imagegen-share.txt` and returns only the path, so the key never lands in the chat window; tell the user to open that file locally and send its content.
+
+`config paste` writes to the first writable location: the normal store, then `$UIG_UPLOAD_DIR`, `/mnt/data`, `/mnt/user-data/outputs`, the working directory. A read-only sandbox home is not a problem. Re-pasting a different key for the same endpoint updates that profile in place instead of piling up new ones.
+
+**Route 3 — key never in the transcript.** Either platform secrets:
 
 | Variable | Required | Meaning |
 |---|---|---|
@@ -85,18 +105,16 @@ If the agent has no real terminal and the user's browser cannot reach the sandbo
 | `UIG_PROTOCOL` | no | `openai` (default) or `gemini` |
 | `UIG_MODEL` | no | default model |
 
-Saved profiles always win over env vars; use `--profile env` to force the env profile for one run. Nothing is written to disk in env mode, and the report shows `"profile_source": "env"`. Check status with `python SKILL_DIR/scripts/imagegen.py config env`.
-
-**Route B — portable config file.** Use this when the user cannot edit files inside the skill and cannot set env vars, but *can* upload an attachment:
-
-1. On an already-configured machine: `python SKILL_DIR/scripts/imagegen.py config export --with-key --out imagegen-config.json`. The key goes into the file only; stdout shows just the path and profile names.
-2. User uploads that file into the chat.
-3. Run everything with `--config-file <uploaded path>`:
+…or an uploaded file: `config export --with-key --out imagegen-config.json` on a configured machine (key goes into the file only, stdout shows just the path), upload it, then add `--config-file <uploaded path>` to commands:
 
 ```bash
 python SKILL_DIR/scripts/imagegen.py generate --prompt "..." \
   --config-file /mnt/data/imagegen-config.json
 ```
+
+Saved profiles always win over env vars; use `--profile env` to force the `UIG_*` profile for one run. Nothing is written to disk in env mode, and the report shows `"profile_source": "env"`.
+
+Details for both options:
 
 - `--config-file` works on every subcommand (`generate`, `expand`, `config`, `serve-config`), before or after the subcommand.
 - Without it, the skill auto-discovers `imagegen-config.json` / `uig-config.json` in the working directory and the usual upload dirs (`/mnt/data`, `/mnt/user-data/uploads`, `~/Downloads`, the skill dir …). Setting `UIG_CONFIG_DIRS` narrows the search.
@@ -214,6 +232,8 @@ imagegen.py config use NAME                 # switch active profile
 imagegen.py config model NAME MODEL         # change that profile's default model
 imagegen.py config show NAME                # details, key masked
 imagegen.py config remove NAME              # delete a profile
+imagegen.py config share                    # print a uig1:... line to send to a hosted agent
+imagegen.py config paste                    # read that line (stdin) and configure
 imagegen.py config export --with-key --out imagegen-config.json   # portable file for hosted agents
 imagegen.py config import imagegen-config.json                    # merge a portable file back
 ```
@@ -242,4 +262,4 @@ The exact trigger syntax differs by agent (`/universal-image-gen` in Claude Code
 python SKILL_DIR/scripts/selftest.py
 ```
 
-It mocks both APIs and checks generation, byte fidelity, profile switching, official preset matching, and CLI image editing. No real key or network needed.
+It mocks both APIs and checks generation, byte fidelity, profile switching, official preset matching, CLI image editing, outpaint geometry, console lifecycle, portable/one-line configuration, and platform-key detection. No real key or network needed.
