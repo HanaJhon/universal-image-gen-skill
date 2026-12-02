@@ -173,13 +173,41 @@ Agent 打开终端打印的 `http://127.0.0.1:<port>/?token=...`，用户在浏�
 
 **协议 → 接口链接 → 密钥 → 拉取模型 → 默认模型 → 配置命名 → 完成**
 
+配置完成后点页面里的「完成配置」，这个任务就会结束（退出码 0），不需要 Ctrl+C——有些 Agent 界面发不出 Ctrl+C，任务会一直挂着。也可以启动时加参数：
+
+| 参数 | 作用 |
+|---|---|
+| `--exit-after-save N` | 保存成功后 N 秒自动退出 |
+| `--idle-timeout S` | S 秒无页面操作自动退出，默认 900，`0` 关闭 |
+| `--port 0` | 随机空闲端口；默认端口被占用时也会自动改端口，不会启动失败 |
+
+退出时会打印一行 JSON（`closed`、`reason`、`config_path`、`active_profile`、`profiles`），Agent 据此收尾即可。
+
+**退出不影响配置。** 配置台只是一个读写 `profiles.json` 的界面，退出后 `config use`、`config model`、`generate`、`expand` 照常工作，切换配置和改默认模型都不受影响；需要再改配置时重新运行 `serve-config` 即可。
+
 终端向导（隐藏输入）也可以：
 
 ```bash
 python scripts/setup_wizard.py
 ```
 
-> 关于“密钥打码”：密钥一旦粘贴进聊天，消息原文就已经存在，Agent 无法可靠地事后打码。本项目的做法是**从源头不让密钥进入对话**——浏览器本机页面 / 隐藏终端输入，落盘再加密。若已经粘贴过，请立即去服务商后台吊销该密钥。
+### 在线 Agent 没有本机程序怎么办
+
+多数网页版 / 云端 Agent 跑不了这两条交互路径：没有 TTY 跑不了隐藏输入向导，绑定在沙箱 `127.0.0.1` 的配置台也不是用户浏览器能访问的地址。这类环境改用环境变量（在平台的密钥/环境变量设置里填，仍然不进对话）：
+
+| 变量 | 必需 | 说明 |
+|---|---|---|
+| `UIG_API_KEY` | 是 | API 密钥 |
+| `UIG_BASE_URL` | 否 | 接口链接，默认 `https://api.openai.com/v1` |
+| `UIG_PROTOCOL` | 否 | `openai`（默认）或 `gemini` |
+| `UIG_MODEL` | 否 | 默认模型 |
+
+- 已保存的配置优先，环境变量只在没有任何配置时生效；单次强制用环境变量可加 `--profile env`。
+- 环境变量模式**不写盘**，报告里 `profile_source` 为 `env`。
+- `python scripts/imagegen.py config env` 查看当前状态（密钥打码）。
+- 如果平台连 Python 和文件都跑不了，那这个技能在该环境无法使用，只能换本地 CLI 类 Agent。
+
+> 关于“密钥打码”：密钥一旦粘贴进聊天，消息原文就已经存在，Agent 无法可靠地事后打码。本项目的做法是**从源头不让密钥进入对话**——浏览器本机页面 / 隐藏终端输入 / 平台环境变量，落盘再加密。若已经粘贴过，请立即去服务商后台吊销该密钥。
 
 配置存储在 `~/.config/universal-image-gen/profiles.json`，可用 `UNIVERSAL_IMAGE_GEN_CONFIG` 覆盖。
 
@@ -244,7 +272,7 @@ python scripts/imagegen.py config model NAME MODEL
 python scripts/imagegen.py config remove NAME
 ```
 
-自检（mock 各协议，不需要真实密钥或网络）：
+自检（mock 各协议，不需要真实密钥或网络）覆盖 14 项：密钥加密存取、多配置切换、两协议生成与字节保真、官方预设匹配、grsai 自动路由、图生图/局部重绘、扩图（含超大原图缩小）、配置台自行结束与退出后仍可切换、环境变量兜底。
 
 ```bash
 python scripts/selftest.py

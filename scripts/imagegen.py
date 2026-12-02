@@ -28,6 +28,7 @@ from config import active_profile, public_view
 import presets
 import secret_store
 import config as config_mod
+import env_profile as env_profile_mod
 import setup_wizard
 import config_server
 import outpaint
@@ -37,10 +38,34 @@ def _need_setup() -> dict:
     return {
         "ok": False,
         "needs_setup": True,
-        "error": "尚未配置生图接口。请运行配置引导（对话中说“配置生图接口”），"
-                 "或执行：python scripts/setup_wizard.py",
+        "error": "尚未配置生图接口。三种配置方式任选一种：\n"
+                 "  1. 本机浏览器配置台（推荐）：python scripts/imagegen.py serve-config\n"
+                 "  2. 终端隐藏输入向导：python scripts/setup_wizard.py\n"
+                 "  3. 无法运行本机程序的在线 Agent：设置环境变量 "
+                 "UIG_API_KEY / UIG_BASE_URL / UIG_PROTOCOL / UIG_MODEL",
+        "env_fallback": {
+            "variables": ["UIG_API_KEY", "UIG_BASE_URL", "UIG_PROTOCOL", "UIG_MODEL"],
+            "current": env_profile_mod.describe(),
+        },
         "config_path": str(config_path()),
     }
+
+
+def _pick_profile(cfg: dict, args: argparse.Namespace) -> dict | None:
+    """Resolve the profile to use, including the env fallback.
+
+    Saved profiles always win. Env vars are used only when the user asks for
+    them explicitly (`--profile env`) or nothing has been saved yet.
+    """
+    name = getattr(args, "profile", None)
+    env_p = env_profile_mod.from_env()
+    if name == "env":
+        return env_p
+    if cfg["profiles"]:
+        return _resolve_profile(cfg, name, getattr(args, "protocol", None))
+    if name:
+        return None  # a specific named profile was requested but none is saved
+    return env_p
 
 
 def _resolve_profile(cfg: dict, profile_name: str | None, protocol: str | None) -> dict:
@@ -75,11 +100,11 @@ def _save_bytes(raw: bytes, out_dir: Path, stem: str, index: int, total: int) ->
 
 def cmd_generate(args: argparse.Namespace) -> int:
     cfg = load_config()
-    if not cfg["profiles"]:
+    profile = _pick_profile(cfg, args)
+    if profile is None:
         print(json.dumps(_need_setup(), ensure_ascii=False))
         return 2
 
-    profile = _resolve_profile(cfg, args.profile, args.protocol)
     protocol = profile.get("protocol", "openai")
     if args.model:
         profile = dict(profile)
@@ -146,6 +171,7 @@ def cmd_generate(args: argparse.Namespace) -> int:
         started=started, extra={
             "mode": mode,
             "profile": profile["name"],
+            "profile_source": profile.get("source", "file"),
             "protocol": effective,
             "configured_protocol": protocol,
             "routed": effective != protocol,
@@ -193,11 +219,11 @@ def _emit_result(*, results: list, out: str | None, filename: str, prompt: str,
 def cmd_expand(args: argparse.Namespace) -> int:
     """Expand an image onto an official-size canvas (outpaint)."""
     cfg = load_config()
-    if not cfg["profiles"]:
+    profile = _pick_profile(cfg, args)
+    if profile is None:
         print(json.dumps(_need_setup(), ensure_ascii=False))
         return 2
 
-    profile = _resolve_profile(cfg, args.profile, args.protocol)
     configured = profile.get("protocol", "openai")
     if args.model:
         profile = dict(profile)
@@ -254,6 +280,7 @@ def cmd_expand(args: argparse.Namespace) -> int:
         started=started, extra={
             "mode": "outpaint",
             "profile": profile["name"],
+            "profile_source": profile.get("source", "file"),
             "protocol": effective,
             "configured_protocol": configured,
             "routed": effective != configured,
@@ -311,6 +338,10 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("serve-config", help="启动本机浏览器配置台")
     s.add_argument("--port", type=int, default=8765)
     s.add_argument("--no-browser", action="store_true")
+    s.add_argument("--idle-timeout", type=int, default=900,
+                   help="无操作自动退出秒数，0 表示不自动退出")
+    s.add_argument("--exit-after-save", type=int, default=0,
+                   help="保存成功后 N 秒自动退出，0 表示不自动退出")
 
     # config subcommands use their own parser
     sub.add_parser("config", help="配置管理（后面接 list/use/model/remove…）")

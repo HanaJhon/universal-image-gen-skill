@@ -5,7 +5,7 @@ license: MIT
 compatibility: "Python 3.10+. Pillow is required only for the `expand` command (pip install Pillow). Needs network access to the configured image API."
 metadata:
   author: Lochou
-  version: "1.4.0"
+  version: "1.5.0"
   protocol_default: openai
 ---
 
@@ -21,6 +21,7 @@ One skill, two protocols, original bytes preserved, preview inside the conversat
 
 - Preferred: start the localhost console — `python SKILL_DIR/scripts/imagegen.py serve-config` — and open the URL it prints in the preview panel. The user types the key into that browser page. It never reaches the conversation.
 - Alternative: `python SKILL_DIR/scripts/setup_wizard.py` in a real terminal. The key is entered with hidden input.
+- Hosted/web agents with no local terminal and no reachable localhost: use the env-var fallback in **2. Configuration guidance**.
 - If the user *already* pasted a key into the chat, tell them plainly: that key is exposed in the transcript and should be revoked/rotated at the provider. Then configure it through one of the two safe paths above. Do not repeat the key back.
 
 Keys are stored with Windows DPAPI or the OS keyring when available; the agent only ever sees a masked summary.
@@ -60,6 +61,23 @@ python SKILL_DIR/scripts/setup_wizard.py
 The flow in both: **protocol → endpoint URL → key → fetch models → choose default model → name the profile → done**. It supports multiple profiles and lets the user switch the active one and its default model.
 
 When the console is running, open the printed URL in the preview panel so the user can interact with it directly. Do not read the key from any file or echo it.
+
+**The console ends itself.** The user clicks **完成配置** in the page, or pass `--exit-after-save N` to exit N seconds after saving; `--idle-timeout S` (default 900, `0` disables) is a safety net. On exit it prints one JSON line with `closed`, `reason`, `config_path`, `active_profile`, and `profiles` — read that line, then end the task instead of leaving a server running. If the port is busy it picks a free one automatically.
+
+Exiting does not touch the saved configuration: profiles live in `profiles.json` plus the encrypted secret store, and `config use` / `config model` / `generate` keep working afterwards. Do not warn the user that stopping the console loses their setup — it does not.
+
+### Hosted agents that cannot start local programs
+
+If the agent has no real terminal and the user's browser cannot reach the sandbox's `127.0.0.1`, neither interactive path works. Use environment variables instead (set them through the platform's secret/env settings, never in chat):
+
+| Variable | Required | Meaning |
+|---|---|---|
+| `UIG_API_KEY` | yes | API key |
+| `UIG_BASE_URL` | no | endpoint, default `https://api.openai.com/v1` |
+| `UIG_PROTOCOL` | no | `openai` (default) or `gemini` |
+| `UIG_MODEL` | no | default model |
+
+Saved profiles always win over env vars; use `--profile env` to force the env profile for one run. Nothing is written to disk in env mode, and the report shows `"profile_source": "env"`. Check status with `python SKILL_DIR/scripts/imagegen.py config env`.
 
 Manual, non-interactive profile management is available for scripts; keys must come from stdin or an environment variable, never from a command-line argument:
 

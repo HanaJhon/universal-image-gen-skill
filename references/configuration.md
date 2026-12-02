@@ -38,6 +38,42 @@ Fallback: `setup_wizard.py` uses `getpass` in a real terminal, so the key is nev
 
 If a key is pasted in chat anyway, tell the user to revoke it. Do not try to "mask" it in a later message — the original message still exists.
 
+## Console lifecycle
+
+`serve-config` used to block until the user pressed Ctrl+C, which many agent UIs cannot send — the task then stayed "running" forever. It now exits on its own:
+
+| Trigger | How |
+|---|---|
+| User clicks **完成配置** in the page | `POST /api/shutdown` → server exits with code 0 |
+| `--exit-after-save N` | exits N seconds after a successful save (default off) |
+| `--idle-timeout S` | exits after S seconds with no page activity (default 900, `0` disables) |
+
+On exit it prints one JSON line with `closed`, `reason`, `config_path`, `active_profile`, and `profiles`, so the agent can confirm the result and end the task. If the requested port is already taken by a leftover console, it automatically binds a free port instead of failing.
+
+Exiting the console **does not** affect saved configuration. The server is a stateless UI over `profiles.json` plus the encrypted secret store; `config use`, `config model`, `generate`, and `expand` read those files directly. Switching profiles after exit works exactly the same, and re-running `serve-config` simply reopens the UI.
+
+## Hosted / web agents that cannot run local programs
+
+Most hosted chat agents (web UIs and vendor sandboxes) cannot use either interactive path: there is no TTY for `setup_wizard.py`, and a server bound to `127.0.0.1` inside the vendor's sandbox is not reachable from the user's browser. Do not attempt `serve-config` there.
+
+Use environment variables instead — usually the platform's "secrets" or "environment" settings, so the key still never enters the chat:
+
+| Variable | Required | Meaning |
+|---|---|---|
+| `UIG_API_KEY` | yes | API key |
+| `UIG_BASE_URL` | no | endpoint, default `https://api.openai.com/v1` (or the Gemini default) |
+| `UIG_PROTOCOL` | no | `openai` (default) or `gemini` |
+| `UIG_MODEL` | no | default model |
+| `UIG_PROFILE` | no | display name, default `env-<protocol>` |
+
+Behaviour:
+
+- Saved profiles always win. Env vars are only used when nothing is saved, or when the user passes `--profile env`.
+- An env profile is in-memory only: nothing is written to disk, and generated results report `"profile_source": "env"`.
+- `config env` prints the current env status with the key masked. `generate` on an unconfigured setup returns `env_fallback.current` so the agent can tell the user exactly which variable is missing.
+
+Note that a hosted agent also needs a filesystem to receive `image.png`. If the platform cannot run Python or return files, the skill cannot work there at all — use a local CLI agent instead.
+
 ## Multiple profiles and switching
 
 - Add as many profiles as needed, of both protocols.

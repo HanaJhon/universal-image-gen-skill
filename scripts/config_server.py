@@ -11,6 +11,7 @@ import argparse
 import json
 import secrets
 import threading
+import time
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
@@ -20,6 +21,12 @@ from common import config_path, load_config
 from config import DEFAULT_BASE, add_profile, public_view, remove_profile, set_default_model, use_profile
 
 TOKEN = secrets.token_urlsafe(24)
+
+# Set by POST /api/shutdown; the main loop watches it so the task can end
+# cleanly instead of waiting for a Ctrl+C the agent UI may not be able to send.
+STOP = threading.Event()
+LAST_ACTIVITY = [time.time()]
+LAST_SAVE = [0.0]
 
 
 def _json_bytes(obj: dict) -> bytes:
@@ -61,6 +68,9 @@ th{color:#666;font-weight:600}
 code{background:#f2f4f7;padding:2px 6px;border-radius:5px;font-size:12px}
 .badge{display:inline-block;background:#e8f2e8;color:#13723b;border-radius:20px;padding:2px 9px;font-size:11px}
 .badge.g{background:#e8efff;color:#2856b8}
+.hint{font-size:12px;color:#6b7280;margin-top:10px;line-height:1.6}
+.done{max-width:560px;margin:80px auto;text-align:center}
+.done h1{font-size:20px;margin:0 0 10px}
 </style></head><body><div class="wrap">
 <h1>生图接口配置台</h1>
 <div class="sub">本页仅监听本机 127.0.0.1。密钥不会进入聊天窗口，落盘时加密存储。</div>
@@ -79,7 +89,9 @@ code{background:#f2f4f7;padding:2px 6px;border-radius:5px;font-size:12px}
   <div class="row" style="margin-top:14px">
     <button id="fetchBtn" class="sec">拉取模型</button>
     <button id="saveBtn">保存配置</button>
+    <button id="doneBtn" class="sec">完成配置</button>
   </div>
+  <div class="hint">配置写入磁盘后即可点「完成配置」结束这个任务；退出不影响之后切换配置或改默认模型。</div>
   <label>默认模型</label>
   <select id="model"><option value="">（先拉取模型，或直接输入）</option></select>
   <input id="modelManual" placeholder="也可直接输入模型名，优先级高于下拉框">
@@ -157,9 +169,20 @@ $('saveBtn').onclick = async () => {
     base_url:$('baseUrl').value.trim()||DEFAULT_URL[$('protocol').value],
     key, model:$('modelManual').value.trim()||$('model').value,
     name:$('name').value.trim(), set_active:$('setActive').checked});
-  if(d.ok){ say('msg',`已保存配置「${d.profile.name}」。可以继续切换/改默认模型。`,true);
+  if(d.ok){ say('msg',`已保存配置「${d.profile.name}」。可以继续新增/切换，或点「完成配置」结束任务。`,true);
     $('apiKey').value=''; refresh(); }
   else say('msg',d.error||'保存失败',false);
+};
+$('doneBtn').onclick = async () => {
+  $('doneBtn').disabled=true;
+  let d={};
+  try{ d = await api('/api/shutdown', {}); }catch(e){}
+  const n = (d.profiles||[]).length;
+  document.body.innerHTML = `<div class="wrap"><div class="card done">
+    <h1>配置已完成</h1>
+    <div class="sub">${n? '已保存 '+n+' 个配置。' : ''}配置台已退出，这个任务可以结束了。</div>
+    <div class="hint">密钥已加密落盘，退出不会影响之后切换配置或改默认模型。<br>
+    需要再改配置时重新运行 serve-config 即可。</div></div></div>`;
 };
 refresh();
 </script></body></html>"""
@@ -195,6 +218,7 @@ class Handler(BaseHTTPRequestHandler):
             return {}
 
     def do_GET(self):
+        LAST_ACTIVITY[0] = time.time()
         parsed = urlparse(self.path)
         if parsed.path == "/":
             if not self._authed():
@@ -214,6 +238,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send(404, _json_bytes({"ok": False, "error": "not found"}))
 
     def do_POST(self):
+        LAST_ACTIVITY[0] = time.time()
         if not self._authed():
             return
         parsed = urlparse(self.path)
@@ -227,6 +252,7 @@ class Handler(BaseHTTPRequestHandler):
                 p = add_profile(body.get("name", ""), body.get("protocol", "openai"),
                                 body.get("base_url", ""), body.get("key", ""),
                                 body.get("model", ""), bool(body.get("set_active")))
+                LAST_SAVE[0] = time.time()
                 result = {"ok": True, "profile": public_view(p)}
             elif parsed.path == "/api/use":
                 p = use_profile(body.get("name", ""))
@@ -237,14 +263,37 @@ class Handler(BaseHTTPRequestHandler):
             elif parsed.path == "/api/delete":
                 remove_profile(body.get("name", ""))
                 result = {"ok": True, "removed": body.get("name")}
+            elif parsed.path == "/api/shutdown":
+                cfg = load_config()
+                result = {"ok": True, "closed": True,
+                          "profiles": [public_view(p) for p in cfg["profiles"].values()],
+                          "active_profile": cfg.get("active_profile"),
+                          "config_path": str(config_path())}
             else:
                 result = {"ok": False, "error": "not found"}
         except Exception as exc:
             result = {"ok": False, "error": str(exc)}
         self._send(200, _json_bytes(result))
+        if parsed.path == "/api/shutdown":
+            STOP.set()
 
     def log_message(self, fmt, *args):
         pass  # never log request bodies or headers
+
+
+def _bind(host: str, port: int) -> ThreadingHTTPServer:
+    """Bind the console, falling back to a free port if `port` is taken.
+
+    A previous console that was never stopped must not block the next run.
+    """
+    try:
+        return ThreadingHTTPServer((host, port), Handler)
+    except OSError:
+        if port == 0:
+            raise
+        server = ThreadingHTTPServer((host, 0), Handler)
+        print(f"端口 {port} 已被占用，改用 {server.server_address[1]}。", flush=True)
+        return server
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -252,19 +301,49 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--no-browser", action="store_true")
+    ap.add_argument("--idle-timeout", type=int, default=900,
+                    help="无任何页面操作时自动退出的秒数，0 表示不自动退出（默认 900）")
+    ap.add_argument("--exit-after-save", type=int, default=0,
+                    help="保存成功后 N 秒自动退出，0 表示不自动退出（默认 0）")
     args = ap.parse_args(argv)
-    url = f"http://{args.host}:{args.port}/?token={TOKEN}"
-    server = ThreadingHTTPServer((args.host, args.port), Handler)
+
+    LAST_ACTIVITY[0] = time.time()
+    server = _bind(args.host, args.port)
+    url = f"http://{args.host}:{server.server_address[1]}/?token={TOKEN}"
     print("配置台已启动：" + url, flush=True)
-    print("仅在浏览器中使用本页输入密钥；按 Ctrl+C 结束。", flush=True)
+    print("在页面里填写接口链接与密钥，保存后点「完成配置」即可结束本任务。", flush=True)
+    print("配置写入磁盘后即生效，退出不影响之后切换配置或改默认模型。", flush=True)
+
+    threading.Thread(target=server.serve_forever, daemon=True).start()
     if not args.no_browser:
         threading.Timer(0.5, lambda: webbrowser.open(url)).start()
+
+    reason = "手动结束"
     try:
-        server.serve_forever()
+        while not STOP.wait(1.0):
+            if args.exit_after_save and LAST_SAVE[0] \
+                    and time.time() - LAST_SAVE[0] >= args.exit_after_save:
+                reason = f"保存后 {args.exit_after_save}s 自动退出"
+                break
+            if args.idle_timeout and time.time() - LAST_ACTIVITY[0] >= args.idle_timeout:
+                reason = f"{args.idle_timeout}s 无操作自动退出"
+                break
     except KeyboardInterrupt:
-        pass
+        reason = "Ctrl+C"
     finally:
-        server.server_close()
+        STOP.set()
+        try:
+            server.shutdown()
+        finally:
+            server.server_close()
+
+    cfg = load_config()
+    print(json.dumps({
+        "ok": True, "closed": True, "reason": reason,
+        "config_path": str(config_path()),
+        "active_profile": cfg.get("active_profile"),
+        "profiles": [public_view(p) for p in cfg["profiles"].values()],
+    }, ensure_ascii=False), flush=True)
     return 0
 
 

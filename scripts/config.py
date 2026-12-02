@@ -135,6 +135,7 @@ def _cli(argv: list[str] | None = None) -> int:
     p_show.add_argument("name")
     p_rm = sub.add_parser("remove", help="删除配置")
     p_rm.add_argument("name")
+    sub.add_parser("env", help="查看环境变量配置状态（无法运行本机程序的在线 Agent）")
 
     args = parser.parse_args(argv)
 
@@ -176,6 +177,10 @@ def _cli(argv: list[str] | None = None) -> int:
     elif args.cmd == "remove":
         remove_profile(args.name)
         print(json.dumps({"ok": True, "removed": args.name}, ensure_ascii=False))
+    elif args.cmd == "env":
+        import env_profile
+        print(json.dumps({"ok": True, **env_profile.describe()},
+                         ensure_ascii=False, indent=2))
     return 0
 
 

@@ -14,6 +14,7 @@ from __future__ import annotations
 import base64
 import ctypes
 from ctypes import wintypes
+import os
 import sys
 
 SERVICE = "universal-image-gen"
@@ -76,6 +77,10 @@ def get_secret(profile: dict) -> str | None:
     """Read a key back. Never log or print the returned value."""
     ref = profile.get("secret") or {}
     kind = ref.get("kind")
+    if kind == "env":
+        # Hosted agents cannot run the local console; the platform secret store
+        # exposes the key as an environment variable instead.
+        return (os.environ.get(ref.get("name") or "UIG_API_KEY") or "").strip() or None
     if kind == "dpapi-v1" and sys.platform == "win32":
         try:
             raw = base64.b64decode(ref["value"])

@@ -68,6 +68,8 @@ def mask_secret(value: str | None) -> str:
 
 def profile_key_summary(profile: dict) -> str:
     ref = profile.get("secret") or {}
+    if ref.get("kind") == "env":
+        return f"环境变量 {ref.get('name', 'UIG_API_KEY')}（未落盘）"
     if ref.get("kind") in ("dpapi-v1", "keyring"):
         return f"{ref.get('kind')}://{ref.get('account', profile.get('name', ''))} (已加密存储)"
     if ref.get("kind") == "plain" or profile.get("api_key"):

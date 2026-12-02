@@ -330,6 +330,72 @@ def main() -> int:
             config_mod.remove_profile("selftest-gemini")
             assert len(config_mod.load_config()["profiles"]) == 1
             results.append({"case": "删除配置", "passed": True, "detail": "剩余 1 个配置"})
+
+            # 11. the config console can end itself, and exiting keeps profiles usable
+            import contextlib
+            import re
+            import time as _time
+            import urllib.request
+            import config_server
+
+            buf = io.StringIO()
+            console: dict = {}
+
+            def _run_console():
+                with contextlib.redirect_stdout(buf):
+                    console["rc"] = config_server.main(
+                        ["--port", "0", "--no-browser", "--idle-timeout", "60"])
+
+            console_thread = threading.Thread(target=_run_console)
+            console_thread.start()
+            port = None
+            for _ in range(200):
+                found = re.search(r"127\.0\.0\.1:(\d+)/\?token=", buf.getvalue())
+                if found:
+                    port = found.group(1)
+                    break
+                _time.sleep(0.05)
+            assert port, "配置台没有打印监听端口"
+
+            def _post(path: str) -> dict:
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}{path}", data=b"{}", method="POST",
+                    headers={"Content-Type": "application/json",
+                             "X-UIG-Token": config_server.TOKEN})
+                return json.loads(urllib.request.urlopen(req, timeout=10).read().decode())
+
+            done = _post("/api/shutdown")
+            console_thread.join(10)
+            assert not console_thread.is_alive(), "配置台在收到完成指令后仍未结束"
+            assert console.get("rc") == 0, "配置台退出码不为 0"
+            assert done["ok"] and any(p["name"] == "selftest-openai"
+                                     for p in done["profiles"])
+            # Exiting is not destructive: switching still works afterwards.
+            config_mod.use_profile("selftest-openai")
+            assert config_mod.load_config()["active_profile"] == "selftest-openai"
+            results.append({"case": "配置台可自行结束，退出后配置仍可切换",
+                            "passed": True, "detail": "POST /api/shutdown → 退出码 0"})
+
+            # 12. env-var fallback for hosted agents that cannot start a local program
+            os.environ.update({"UIG_API_KEY": "sk-env-selftest-123456",
+                               "UIG_PROTOCOL": "openai",
+                               "UIG_MODEL": "gpt-image-2.5-sunburst"})
+            saved = imagegen._pick_profile(
+                config_mod.load_config(),
+                argparse.Namespace(profile=None, protocol=None))
+            assert saved.get("source", "file") == "file", "环境变量覆盖了已保存的配置"
+            envp = imagegen._pick_profile(
+                config_mod.load_config(),
+                argparse.Namespace(profile="env", protocol=None))
+            assert envp is not None and envp.get("source") == "env"
+            assert secret_store.get_secret(envp) == "sk-env-selftest-123456"
+            import env_profile
+            assert "sk-env-selftest-123456" not in json.dumps(
+                env_profile.describe(), ensure_ascii=False)
+            for var in ("UIG_API_KEY", "UIG_PROTOCOL", "UIG_MODEL"):
+                os.environ.pop(var, None)
+            results.append({"case": "环境变量兜底（在线 Agent，不覆盖已保存配置）",
+                            "passed": True, "detail": "--profile env / UIG_API_KEY"})
         finally:
             server.shutdown()
             server.server_close()
