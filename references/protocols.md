@@ -1,0 +1,61 @@
+# Protocol reference
+
+## OpenAI-compatible gateway (default)
+
+`base_url` is used verbatim and must include the version path.
+
+| Purpose | Request |
+|---|---|
+| Models | `GET {base_url}/models` → `data[].id` |
+| Generate | `POST {base_url}/images/generations` |
+| Edit / inpaint | `POST {base_url}/images/edits` (multipart) |
+
+Auth: `Authorization: Bearer <key>` by default. Gateways using another scheme can set `extra.auth_header` and `extra.auth_prefix` in the profile.
+
+Generate body:
+
+```json
+{
+  "model": "gpt-image-2.5-sunburst",
+  "prompt": "...",
+  "n": 1,
+  "size": "auto",
+  "output_format": "png",
+  "quality": "high"
+}
+```
+
+- `response_format: "b64_json"` is added automatically for `dall-e-*` models, or when `extra.force_b64_json` is true. GPT Image models always return base64, so the field is omitted for them.
+- Response images may arrive as `data[].b64_json` or `data[].url`; both are supported. URL responses are downloaded with the same auth headers.
+- The response bytes are written to disk exactly as received.
+
+Edit multipart fields: `model`, `prompt`, `n`, `size`, `output_format`, optional `quality`; files under `image[]` (repeatable) and `mask`. If an older gateway rejects `image[]`, the CLI automatically retries with the singular `image` field. Override with `extra.edit_image_field` / `extra.edit_mask_field` if needed.
+
+## Gemini native (opt-in)
+
+| Purpose | Request |
+|---|---|
+| Models | `GET {base}/v1beta/models` → `models[].name` |
+| Generate / edit | `POST {base}/v1beta/models/{model}:generateContent` |
+
+Default base: `https://generativelanguage.googleapis.com`. Auth: `x-goog-api-key` header (use `extra.auth_mode: "query"` for proxies that require `?key=`).
+
+```json
+{
+  "contents": [{"role": "user", "parts": [{"text": "..."}]}],
+  "generationConfig": {
+    "responseModalities": ["TEXT", "IMAGE"],
+    "imageConfig": {"aspectRatio": "1:1", "imageSize": "1K"}
+  }
+}
+```
+
+Image bytes are returned in `candidates[].content.parts[].inlineData.data` (base64) with `mimeType`. If no image comes back, the text parts are surfaced as the error — usually a safety block or a model that does not support image output.
+
+For editing, input images and the mask are sent as additional `inlineData` parts. Gemini has no mask field, so a text instruction plus a white-on-black mask image is used; the workbench exports that form as `mask-gemini.png`.
+
+Each `generateContent` call returns one image, so `--n > 1` issues multiple calls.
+
+## Model names change fast
+
+Provider model IDs are not hardcoded as a fixed list. The setup wizard and console fetch the live list from each endpoint. Sensible defaults are suggested (`gpt-image-2.5-sunburst` / `gemini-2.5-flash-image`) but the user picks the actual default model.
