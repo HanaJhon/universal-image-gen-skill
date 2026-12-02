@@ -143,6 +143,7 @@ The browser console also exposes switch / delete / save buttons, so the user can
 - Details and gateway quirks: [references/protocols.md](references/protocols.md)
 - Key storage and configuration details: [references/configuration.md](references/configuration.md)
 - Editing and mask conventions: [references/editing.md](references/editing.md)
+- Per-agent install commands (npx / scripts / manual): [references/installation.md](references/installation.md)
 
 ## 8. Per-agent invocation
 

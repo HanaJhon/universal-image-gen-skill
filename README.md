@@ -16,9 +16,23 @@
 
 ## 安装
 
-仓库根目录**就是** skill 目录（名字必须为 `universal-image-gen`，与 `SKILL.md` 的 `name` 一致）。
+仓库根目录**就是** skill 目录：`SKILL.md` 直接位于根目录，名字 `universal-image-gen` 与目录名一致，可被所有支持 Agent Skills 的宿主直接发现。
 
-一键安装到已检测到的主流 Agent：
+### 方式一：npx 一条命令（推荐，跨 Agent 通用，需 Node.js 18+）
+
+```bash
+# 自动识别本机已安装的 Agent，装到全部用户级目录
+npx skills add HanaJhon/universal-image-gen-skill -g -y
+
+# 只装到指定 Agent（-a 可重复）
+npx skills add HanaJhon/universal-image-gen-skill -g -y \
+  -a claude-code -a codex -a cursor -a gemini-cli
+
+# 项目级安装（去掉 -g）；查看详情用 --list，查看已安装用 npx skills list
+npx skills add HanaJhon/universal-image-gen-skill -y
+```
+
+### 方式二：仓库自带脚本（不依赖 Node，一次装到所有主流 Agent）
 
 ```bash
 # macOS / Linux / Git Bash
@@ -28,18 +42,30 @@ bash install.sh [--project /path/to/project] [--copy]
 powershell -ExecutionPolicy Bypass -File install.ps1 [-Project <path>] [-Link]
 ```
 
-或者手动克隆到目标目录：
+### 方式三：按 Agent 手动克隆（最可控）
+
+| Agent | 安装路径（macOS / Linux / Git Bash） |
+|---|---|
+| WorkBuddy | `~/.workbuddy/skills/universal-image-gen` |
+| Claude Code | `~/.claude/skills/universal-image-gen` |
+| OpenAI Codex CLI | `~/.codex/skills/universal-image-gen` |
+| Gemini CLI | `~/.gemini/skills/universal-image-gen` |
+| Cursor（项目级） | `<项目>/.cursor/skills/universal-image-gen` |
+| OpenClaw | `~/.openclaw/skills/universal-image-gen` |
+| Amp | `~/.config/amp/skills/universal-image-gen` |
+| DeepSeek Harness | `~/.dsh/skills/universal-image-gen` |
+| DeepSeek TUI | `~/.deepseek/skills/universal-image-gen` |
+| Codex / OpenCode / DSH 共用 | `~/.agents/skills/universal-image-gen` |
+
+命令模板：
 
 ```bash
-git clone <this-repo> ~/.workbuddy/skills/universal-image-gen      # WorkBuddy
-git clone <this-repo> ~/.claude/skills/universal-image-gen        # Claude Code
-git clone <this-repo> ~/.codex/skills/universal-image-gen         # Codex CLI
-git clone <this-repo> ~/.gemini/skills/universal-image-gen        # Gemini CLI
-git clone <this-repo> ~/.dsh/skills/universal-image-gen           # DeepSeek Harness
-git clone <this-repo> ~/.agents/skills/universal-image-gen        # Codex / OpenCode / DSH 共用
+git clone https://github.com/HanaJhon/universal-image-gen-skill.git <上表路径>
 ```
 
-安装后重启 Agent，让它重新扫描 skills 目录。`install.sh` / `install.ps1` 已自动装到下表所有位置；也可以只挑需要的目录手动放一份。
+Windows PowerShell 把 `~` 换成 `$env:USERPROFILE`（CMD 用 `%USERPROFILE%`）。WorkBuddy 也可直接在对话里说：“帮我安装 HanaJhon/universal-image-gen-skill 这个 skill”。
+
+完整命令、各 Agent 目录优先级与验证步骤见 [references/installation.md](references/installation.md)。安装后重启 Agent，让它重新扫描 skills 目录。`install.sh` / `install.ps1` 已自动装到下表所有位置；也可以只挑需要的目录手动放一份。
 
 ## 各主流 Agent 使用方式
 
