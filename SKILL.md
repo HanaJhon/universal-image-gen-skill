@@ -144,7 +144,11 @@ The browser console also exposes switch / delete / save buttons, so the user can
 - Key storage and configuration details: [references/configuration.md](references/configuration.md)
 - Editing and mask conventions: [references/editing.md](references/editing.md)
 
-## 8. Verify the installation
+## 8. Per-agent invocation
+
+The exact trigger syntax differs by agent (`/universal-image-gen` in Claude Code and DeepSeek Harness, `$universal-image-gen` in Codex CLI, `/skills list` in Gemini CLI, natural language everywhere). See `README.md` → "各主流 Agent 使用方式" for the full table and per-agent notes. This skill directory is installed into all mainstream agents' skills folders; the profile store in the user home directory is shared by all of them, so configuration only needs to be done once.
+
+## 9. Verify the installation
 
 ```bash
 python SKILL_DIR/scripts/selftest.py

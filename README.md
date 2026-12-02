@@ -39,7 +39,96 @@ git clone <this-repo> ~/.dsh/skills/universal-image-gen           # DeepSeek Har
 git clone <this-repo> ~/.agents/skills/universal-image-gen        # Codex / OpenCode / DSH 共用
 ```
 
-安装后重启 Agent，让它重新扫描 skills 目录。
+安装后重启 Agent，让它重新扫描 skills 目录。`install.sh` / `install.ps1` 已自动装到下表所有位置；也可以只挑需要的目录手动放一份。
+
+## 各主流 Agent 使用方式
+
+所有 Agent 读的是**同一份 `SKILL.md`**，行为一致：默认走 OpenAI 通用网关，只有你说“用 Gemini 原生协议”才切换；生成后用该 Agent 支持的方式展示原图与编辑台。触发词写在 `description` 里，所以大多数情况下**直接用自然语言说需求即可**，不必记命令。
+
+| Agent | 技能目录 | 手动触发 | 自动触发 |
+|---|---|---|---|
+| WorkBuddy | `~/.workbuddy/skills/` | 在技能列表选择 | ✅ |
+| Claude Code | `~/.claude/skills/` | `/universal-image-gen` | ✅ |
+| OpenAI Codex CLI | `~/.codex/skills/` 或 `~/.agents/skills/` | `$universal-image-gen` | ✅ |
+| Gemini CLI | `~/.gemini/skills/` | `/skills list` 查看后按提示激活 | ✅（需开启实验功能） |
+| DeepSeek Harness | `~/.dsh/skills/` 或 `~/.agents/skills/` | `/universal-image-gen` | ✅ |
+| DeepSeek TUI | `~/.deepseek/skills/` | 技能名调用 | ✅ |
+| Cursor | 项目 `.cursor/skills/` | 在对话中描述需求 | 部分版本支持 |
+| OpenClaw | `~/.openclaw/skills/` | 技能名或自然语言 | ✅ |
+| Amp | `~/.config/amp/skills/` | 技能名或自然语言 | ✅ |
+
+### WorkBuddy
+
+已装在 `~/.workbuddy/skills/universal-image-gen`。直接在对话里说“画一只雨夜窗台上的橘猫”即可；说“配置生图接口”会进入本机浏览器配置引导。生成完成后会把 `image.png` 和 `studio.html` 一起交给文件预览，`studio.html` 在右侧预览面板里可直接裁剪、涂蒙版、扩图、下载原图。
+
+### Claude Code
+
+已装在 `~/.claude/skills/universal-image-gen`。默认既会自动匹配，也能手动调用：
+
+```
+/universal-image-gen 画一只赛博朋克风格的橘猫
+```
+
+输入 `/` 可在命令菜单里看到它。团队共享可把同一目录放进项目的 `.claude/skills/`。Claude Code 会把 `${CLAUDE_SKILL_DIR}` 展开为技能目录，但本技能统一用“SKILL.md 所在目录”的表述，不依赖该变量。
+
+### OpenAI Codex CLI
+
+已装在 `~/.codex/skills/` 和共用的 `~/.agents/skills/`。显式调用用 `$` 前缀，或用 `/skills` 查看列表：
+
+```
+$universal-image-gen 画一只赛博朋克风格的橘猫
+```
+
+也可以直接说“帮我生成一张图片”让它按 description 自动选中。仓库根目录的 `openai.yaml` 提供 Codex 的 UI 元数据，其他 Agent 会忽略它。想禁用可用 `~/.codex/config.toml` 里的 `[[skills.config]]` 设置 `enabled = false`。
+
+### Gemini CLI
+
+已装在 `~/.gemini/skills/`。技能属于实验功能，若列表里看不到，先在 `/settings` 里搜索“skills”并开启 `experimental.skills`，或执行：
+
+```
+/skills list
+/skills reload
+```
+
+然后在对话里描述需求（例如“生成一张 16:9 的城市夜景”），Gemini 会识别并**先征求你的同意**再加载完整技能。也可从仓库直接安装：
+
+```bash
+gemini skills install https://github.com/HanaJhon/universal-image-gen-skill
+```
+
+注意：这里是“Gemini CLI 这个 Agent”，和“让技能使用 Gemini 原生生图协议”是两件事。想切换生图后端仍要明确说“用 Gemini 原生协议”。
+
+### DeepSeek Harness（dsh）
+
+已装在 `~/.dsh/skills/` 和共用的 `~/.agents/skills/`。两者都受支持，优先级是项目 `.dsh/skills/` > 项目 `.agents/skills/` > 用户 `~/.dsh/skills/` > 用户 `~/.agents/skills/`。
+
+```
+/universal-image-gen 生成一张雨夜橘猫
+```
+
+Harness 只扫描技能根目录一层，所以 `SKILL.md` 必须直接位于 `universal-image-gen/` 下（本仓库结构已满足）。description 是模型判断要不要加载的唯一依据，已写好触发词。
+
+### DeepSeek TUI
+
+已装在 `~/.deepseek/skills/`。按技能名调用，或直接描述任务；安装后重启 TUI 使其重新发现技能。也可用 `/skill install` 从 GitHub 安装。
+
+### Cursor / OpenClaw / Amp
+
+- **Cursor**：已放在项目级 `.cursor/skills/`（需在安装时传 `--project <项目路径>`）。Cursor 对 SKILL.md 的支持是项目级、部分性的；最稳妥的做法是同时保留 `~/.agents/skills/` 那份，并在对话里直接描述需求。
+- **OpenClaw**：已装在 `~/.openclaw/skills/`，按名称或自然语言触发，社区技能格式通用。
+- **Amp**：已装在 `~/.config/amp/skills/`，同上。
+
+### 各 Agent 通用的说法
+
+下面这些话在任何 Agent 里都能用，不需要记 CLI 参数：
+
+- “画一只在雨夜窗台上的橘猫，赛博朋克风格” → 用默认 OpenAI 网关生成
+- “用 Gemini 原生协议生成一张 16:9 的城市夜景” → 切到 Gemini 后端
+- “配置生图接口” → 打开本机浏览器配置引导
+- “切换生图配置” / “把默认模型改成 gpt-image-2.6-sunburst” → 管理配置
+- “把刚才那张图的左上角改成玻璃温室”（或把工作台导出的 `.uig-request.json` 拖进对话）→ 续作编辑
+
+配置文件位于用户目录（`~/.config/universal-image-gen/profiles.json`），所以**一次配置，所有 Agent 共用**，不必每个工具重复填密钥。
 
 ## 配置（密钥不进对话）
 
