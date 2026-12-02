@@ -176,6 +176,11 @@ def main() -> int:
             nbpro_wide = presets.resolve_layout(
                 "gemini", "nano-banana-pro", aspect="1:4")
             assert nbpro_wide["aspect"] != "1:4" and nbpro_wide["notes"]
+            for alias_name in ("nano-banana-pro-vip", "nano-banana-pro-cl"):
+                aliased = presets.resolve_layout("gemini", alias_name)
+                assert aliased["model_preset"] == "Nano Banana Pro"
+                assert aliased["size"] == "4K" and aliased["aspect"] == "1:1"
+                assert aliased["source"] == "default"
 
             gen_bodies = [b for p, b in MockHandler.requests
                           if p.endswith("/images/generations")]

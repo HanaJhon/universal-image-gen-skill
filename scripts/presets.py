@@ -116,6 +116,8 @@ GEMINI_ALIASES = {
     "nano-banana-2-lite": "gemini-3.1-flash-lite-image",
     "gemini-nano-banana-pro": "gemini-3-pro-image",
     "nano-banana-pro": "gemini-3-pro-image",
+    "nano-banana-pro-vip": "gemini-3-pro-image",
+    "nano-banana-pro-cl": "gemini-3-pro-image",
     "gemini-nano-banana": "gemini-2.5-flash-image",
     "nano-banana": "gemini-2.5-flash-image",
 }
